@@ -1,6 +1,6 @@
 module github.com/chitushka/sso
 
-go 1.26.10
+go 1.26.11
 
 require (
 	github.com/go-asn1-ber/asn1-ber v1.5.8-0.20260416181348-e7dc79048676

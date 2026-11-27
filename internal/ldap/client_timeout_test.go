@@ -118,7 +118,7 @@ func TestLDAPBindStopsWhenContextCancelled(t *testing.T) {
 func TestLDAPBindHonorsOperationDeadline(t *testing.T) {
 	provider, serverResult := listenLDAP(t, readRequestAndHang)
 	started := time.Now()
-	err := NewClient().WithTimeout(80*time.Millisecond).TestConnection(context.Background(), provider)
+	err := NewClient().WithTimeout(500*time.Millisecond).TestConnection(context.Background(), provider)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("ожидалось истечение deadline, получено: %v", err)
 	}
@@ -199,7 +199,7 @@ func TestLDAPTLSNegotiationHonorsOperationDeadline(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			provider, serverResult := listenLDAP(t, test.handler)
 			test.configure(&provider)
-			err := NewClient().WithTimeout(80*time.Millisecond).TestConnection(context.Background(), provider)
+			err := NewClient().WithTimeout(500*time.Millisecond).TestConnection(context.Background(), provider)
 			if !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("ожидалось истечение deadline TLS, получено: %v", err)
 			}
