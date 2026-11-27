@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/chitushka/sso/internal/audit"
@@ -26,16 +27,21 @@ type MFATokenIssuer interface {
 	VerifyMFAToken(ctx context.Context, token string) (string, error)
 }
 type Service struct {
-	users      users.Repository
-	sessions   SessionRepository
-	audit      audit.Repository
-	passwords  PasswordHasher
-	tokens     JWTIssuer
-	sessionTTL time.Duration
-	ldap       LDAPAuthenticator
-	attempts   LoginAttemptRepository
-	mfa        MFAVerifier
-	mfaTokens  MFATokenIssuer
+	users           users.Repository
+	sessions        SessionRepository
+	audit           audit.Repository
+	passwords       PasswordHasher
+	tokens          JWTIssuer
+	sessionTTL      time.Duration
+	ldap            LDAPAuthenticator
+	attempts        LoginAttemptRepository
+	mfa             MFAVerifier
+	mfaTokens       MFATokenIssuer
+	passwordLimiter LoginLimiter
+	mfaLimiter      LoginLimiter
+	passwordLimited atomic.Uint64
+	mfaLimited      atomic.Uint64
+	limiterErrors   atomic.Uint64
 }
 
 func NewService(users users.Repository, sessions SessionRepository, audit audit.Repository, passwords PasswordHasher, tokens JWTIssuer, sessionTTL time.Duration) *Service {
@@ -43,6 +49,11 @@ func NewService(users users.Repository, sessions SessionRepository, audit audit.
 }
 func (s *Service) WithLDAP(a LDAPAuthenticator) *Service         { s.ldap = a; return s }
 func (s *Service) WithLockout(r LoginAttemptRepository) *Service { s.attempts = r; return s }
+func (s *Service) WithLoginLimiters(password, mfa LoginLimiter) *Service {
+	s.passwordLimiter = password
+	s.mfaLimiter = mfa
+	return s
+}
 func (s *Service) WithMFA(v MFAVerifier, t MFATokenIssuer) *Service {
 	s.mfa = v
 	s.mfaTokens = t
@@ -70,6 +81,10 @@ var ErrUserBlocked = errors.New("user is not active")
 var ErrInvalidMFACode = errors.New("invalid mfa code")
 
 func (s *Service) Login(ctx context.Context, in LoginInput) (LoginResult, error) {
+	in.Username = users.NormalizeUsername(in.Username)
+	if err := s.limitLogin(ctx, in.Username, false); err != nil {
+		return LoginResult{}, err
+	}
 	if err := s.checkLockout(ctx, in); err != nil {
 		return LoginResult{}, err
 	}
@@ -162,7 +177,10 @@ func (s *Service) CompleteMFALogin(ctx context.Context, mfaToken, code string, i
 	if err != nil || !u.MFAEnabled || u.Status != users.StatusActive {
 		return LoginResult{}, ErrInvalidCredentials
 	}
-	in.Username = u.Username
+	in.Username = users.NormalizeUsername(u.Username)
+	if err := s.limitLogin(ctx, in.Username, true); err != nil {
+		return LoginResult{}, err
+	}
 	if err := s.checkLockout(ctx, in); err != nil {
 		return LoginResult{}, err
 	}

@@ -18,7 +18,7 @@ func (m *memUsers) Create(_ context.Context, u users.User) (users.User, error)  
 func (m *memUsers) UpsertLDAP(_ context.Context, u users.User) (users.User, error) { return u, nil }
 func (m *memUsers) FindByID(_ context.Context, _ uuid.UUID) (users.User, error)    { return m.u, nil }
 func (m *memUsers) FindByUsername(_ context.Context, username string) (users.User, error) {
-	if username != m.u.Username {
+	if users.NormalizeUsername(username) != users.NormalizeUsername(m.u.Username) {
 		return users.User{}, storage.ErrNotFound
 	}
 	return m.u, nil
@@ -48,10 +48,14 @@ func (memSessions) FindByTokenHash(_ context.Context, _ string) (Session, error)
 func (memSessions) RevokeByTokenHash(_ context.Context, _ string) error  { return nil }
 func (memSessions) RevokeAllByUser(_ context.Context, _ uuid.UUID) error { return nil }
 
-type memAudit struct{ actions []string }
+type memAudit struct {
+	actions []string
+	events  []audit.Event
+}
 
 func (m *memAudit) Write(_ context.Context, e audit.Event) error {
 	m.actions = append(m.actions, e.Action)
+	m.events = append(m.events, e)
 	return nil
 }
 

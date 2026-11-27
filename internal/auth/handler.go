@@ -26,7 +26,13 @@ func RegisterRoutes(r chi.Router, svc *Service, userRepo users.Repository, sessi
 			}
 			res, err := svc.Login(r.Context(), LoginInput{Username: req.Username, Password: req.Password, IP: httpx.ClientIP(r), UserAgent: r.UserAgent()})
 			if err != nil {
+				if errors.Is(err, ErrLoginLimiterUnavailable) {
+					w.Header().Set("Retry-After", "60")
+					httpx.Error(w, 503, "login temporarily unavailable")
+					return
+				}
 				if errors.Is(err, ErrLoginLocked) {
+					w.Header().Set("Retry-After", "60")
 					httpx.Error(w, 429, "too many failed attempts, try again later")
 					return
 				}

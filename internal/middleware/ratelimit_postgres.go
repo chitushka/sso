@@ -37,17 +37,18 @@ func NewPostgresTokenBucketLimiter(pool *pgxpool.Pool, ratePerMinute, burst int)
 
 func (l *PostgresTokenBucketLimiter) Allow(ctx context.Context, key string) (bool, error) {
 	digest := sha256.Sum256([]byte(key))
-	now := time.Now()
 	var allowed bool
+	// Часы PostgreSQL едины для экземпляров SSO. Время обновления не может
+	// отступать назад, даже если запрос ожидал блокировку конкурентной строки.
 	err := l.pool.QueryRow(ctx, `
 		INSERT INTO rate_limit_buckets(key_hash,tokens,updated_at,expires_at)
-		VALUES($1,$2-1,$4,$5)
+		VALUES($1,$2-1,statement_timestamp(),statement_timestamp()+$4*interval '1 second')
 		ON CONFLICT (key_hash) DO UPDATE SET
-			tokens=LEAST($2,rate_limit_buckets.tokens+GREATEST(0,EXTRACT(EPOCH FROM ($4-rate_limit_buckets.updated_at)))*$3)-1,
-			updated_at=$4,
-			expires_at=$5
-		WHERE LEAST($2,rate_limit_buckets.tokens+GREATEST(0,EXTRACT(EPOCH FROM ($4-rate_limit_buckets.updated_at)))*$3)>=1
-		RETURNING true`, digest[:], l.burst, l.rate, now, now.Add(l.ttl)).Scan(&allowed)
+			tokens=LEAST($2,rate_limit_buckets.tokens+GREATEST(0,EXTRACT(EPOCH FROM (EXCLUDED.updated_at-rate_limit_buckets.updated_at)))*$3)-1,
+			updated_at=GREATEST(rate_limit_buckets.updated_at,EXCLUDED.updated_at),
+			expires_at=GREATEST(rate_limit_buckets.expires_at,EXCLUDED.expires_at)
+		WHERE LEAST($2,rate_limit_buckets.tokens+GREATEST(0,EXTRACT(EPOCH FROM (EXCLUDED.updated_at-rate_limit_buckets.updated_at)))*$3)>=1
+		RETURNING true`, digest[:], l.burst, l.rate, l.ttl.Seconds()).Scan(&allowed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		l.cleanupExpired(ctx)
 		return false, nil

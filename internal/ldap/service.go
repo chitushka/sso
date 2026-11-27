@@ -128,6 +128,7 @@ func NewAuthenticator(repo Repository, client DirectoryClient, users users.Repos
 }
 func (a *Authenticator) WithGroupSync(g GroupSyncer) *Authenticator { a.groups = g; return a }
 func (a *Authenticator) Authenticate(ctx context.Context, username, password string) (users.User, error) {
+	username = users.NormalizeUsername(username)
 	p, err := a.repo.FirstEnabled(ctx)
 	if err != nil {
 		return users.User{}, err

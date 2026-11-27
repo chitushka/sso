@@ -88,7 +88,7 @@ func (r *PostgresRepository) FindByID(ctx context.Context, id uuid.UUID) (User, 
 	return scanUser(r.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id=$1`, id))
 }
 func (r *PostgresRepository) FindByUsername(ctx context.Context, username string) (User, error) {
-	return scanUser(r.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE username=$1`, username))
+	return scanUser(r.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE lower(username)=$1`, NormalizeUsername(username)))
 }
 func (r *PostgresRepository) FindByEmail(ctx context.Context, email string) (User, error) {
 	return scanUser(r.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE lower(email)=lower($1) AND status <> 'deleted' ORDER BY created_at ASC LIMIT 1`, email))

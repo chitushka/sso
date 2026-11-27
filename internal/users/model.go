@@ -2,10 +2,15 @@ package users
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 )
+
+// NormalizeUsername задаёт единый регистр логина для поиска и защиты входа.
+// Пробелы значимы: их удаление изменило бы идентичность существующих записей.
+func NormalizeUsername(username string) string { return strings.ToLower(username) }
 
 // Password policy, shared by every flow that sets a password (bootstrap, admin
 // create, self-service reset/change) so the rules cannot drift apart.

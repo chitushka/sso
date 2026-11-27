@@ -15,14 +15,24 @@ import (
 // Prometheus text format. Kept dependency-free on purpose; swap for the
 // Prometheus client if richer instrumentation is needed.
 type Metrics struct {
-	requests    sync.Map // "METHOD path status" -> *int64
-	inflight    int64
-	totalMicros int64
-	totalCount  int64
-	rateLimiter *TokenBucketLimiter
+	requests     sync.Map // "METHOD path status" -> *int64
+	inflight     int64
+	totalMicros  int64
+	totalCount   int64
+	rateLimiter  *TokenBucketLimiter
+	loginLimiter interface {
+		LoginLimitStats() (uint64, uint64, uint64)
+	}
 }
 
 func NewMetrics() *Metrics { return &Metrics{} }
+
+func (m *Metrics) WithLoginLimiter(limiter interface {
+	LoginLimitStats() (uint64, uint64, uint64)
+}) *Metrics {
+	m.loginLimiter = limiter
+	return m
+}
 
 func (m *Metrics) WithRateLimiter(limiter *TokenBucketLimiter) *Metrics {
 	m.rateLimiter = limiter
@@ -65,6 +75,13 @@ func (m *Metrics) Expose(w http.ResponseWriter, _ *http.Request) {
 		b.WriteString("# TYPE sso_rate_limit_local_evictions_total counter\n")
 		fmt.Fprintf(&b, "sso_rate_limit_local_evictions_total{reason=%q} %d\n", "ttl", stats.TTLEvictions)
 		fmt.Fprintf(&b, "sso_rate_limit_local_evictions_total{reason=%q} %d\n", "capacity", stats.CapacityEvictions)
+	}
+	if m.loginLimiter != nil {
+		passwordDenied, mfaDenied, storageErrors := m.loginLimiter.LoginLimitStats()
+		b.WriteString("# TYPE sso_login_rate_limit_denied_total counter\n")
+		fmt.Fprintf(&b, "sso_login_rate_limit_denied_total{stage=%q} %d\n", "password", passwordDenied)
+		fmt.Fprintf(&b, "sso_login_rate_limit_denied_total{stage=%q} %d\n", "mfa", mfaDenied)
+		fmt.Fprintf(&b, "# TYPE sso_login_rate_limit_errors_total counter\nsso_login_rate_limit_errors_total %d\n", storageErrors)
 	}
 	_, _ = w.Write([]byte(b.String()))
 }

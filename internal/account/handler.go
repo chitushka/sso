@@ -186,7 +186,11 @@ func RegisterRoutes(r chi.Router, svc *Service, authSvc *auth.Service, bearerAut
 			if err != nil {
 				switch {
 				case errors.Is(err, auth.ErrLoginLocked):
+					w.Header().Set("Retry-After", "60")
 					httpx.Error(w, 429, "too many failed attempts, try again later")
+				case errors.Is(err, auth.ErrLoginLimiterUnavailable):
+					w.Header().Set("Retry-After", "60")
+					httpx.Error(w, 503, "login temporarily unavailable")
 				case errors.Is(err, auth.ErrInvalidMFACode):
 					httpx.Error(w, 401, "invalid code")
 				default:

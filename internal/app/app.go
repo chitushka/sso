@@ -77,7 +77,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 	tokenRepo := account.NewPostgresTokenRepository(pool)
 	recoveryRepo := account.NewPostgresRecoveryCodeRepository(pool)
 	accountSvc := account.NewService(userRepo, tokenRepo, recoveryRepo, passwords, encryptor, mail, auditRepo, cfg.OIDC.Issuer)
-	authSvc := auth.NewService(userRepo, sessionRepo, auditRepo, passwords, tokens, cfg.Token.SessionTTL).WithLDAP(ldapAuth).WithLockout(loginAttempts).WithMFA(accountSvc, tokens)
+	authSvc := auth.NewService(userRepo, sessionRepo, auditRepo, passwords, tokens, cfg.Token.SessionTTL).
+		WithLDAP(ldapAuth).WithLockout(loginAttempts).WithMFA(accountSvc, tokens).
+		WithLoginLimiters(
+			middleware.NewPostgresTokenBucketLimiter(pool, auth.PasswordLoginRate, auth.PasswordLoginBurst),
+			middleware.NewPostgresTokenBucketLimiter(pool, auth.MFALoginRate, auth.MFALoginBurst))
 	userSvc := users.NewService(userRepo, passwords, auditRepo).WithTokenCache(accessCache).WithEmailActivation(mail, cfg.OIDC.Issuer)
 	bootstrapSvc := bootstrap.NewService(userRepo, passwords, rbacRepo, auditRepo).WithAtomic(bootstrap.NewPostgresRepository(pool))
 	oauthRepo := oauth.NewPostgresRepository(pool, passwords)
@@ -86,7 +90,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 	oauthSvc.WithIDTokenIssuer(oidcSvc).WithIDTokenVerifier(oidcSvc).WithBackchannel(oidcSvc)
 	localRateLimiter := middleware.NewTokenBucketLimiter(30, 10)
 	sharedRateLimiter := middleware.NewPostgresTokenBucketLimiter(pool, 30, 10)
-	metrics := middleware.NewMetrics().WithRateLimiter(localRateLimiter)
+	metrics := middleware.NewMetrics().WithRateLimiter(localRateLimiter).WithLoginLimiter(authSvc)
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP(cfg.HTTPSecurity.TrustedProxies))

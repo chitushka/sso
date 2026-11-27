@@ -63,6 +63,10 @@ func (m *captureMailer) Send(_ context.Context, _, _, body string) error {
 }
 
 func TestMain(m *testing.M) {
+	// Дочерний процесс проверяет общий limiter, не пересоздавая схему родителя.
+	if os.Getenv("SSO_TEST_LOGIN_LIMITER_WORKER") != "" {
+		os.Exit(m.Run())
+	}
 	dbURL := os.Getenv("SSO_TEST_DATABASE_URL")
 	if dbURL == "" {
 		os.Exit(0) // integration run not requested
