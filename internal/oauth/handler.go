@@ -29,7 +29,7 @@ func tokenError(w http.ResponseWriter, err error) {
 	case err.Error() == "unsupported grant_type":
 		oauthError(w, 400, "unsupported_grant_type", "grant_type is not supported")
 	default:
-		oauthError(w, 400, "invalid_request", err.Error())
+		oauthError(w, 500, "server_error", "token request could not be processed")
 	}
 }
 

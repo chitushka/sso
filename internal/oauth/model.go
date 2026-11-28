@@ -34,16 +34,17 @@ type UserConsent struct {
 	GrantedAt time.Time `json:"granted_at"`
 }
 type RefreshToken struct {
-	ID        uuid.UUID
-	TokenHash string
-	FamilyID  uuid.UUID
-	UserID    uuid.UUID
-	ClientID  string
-	Scope     string
-	ExpiresAt time.Time
-	RotatedAt *time.Time
-	RevokedAt *time.Time
-	CreatedAt time.Time
+	ID          uuid.UUID
+	TokenHash   string
+	FamilyID    uuid.UUID
+	UserID      uuid.UUID
+	ClientID    string
+	Scope       string
+	ExpiresAt   time.Time
+	RotatedAt   *time.Time
+	RevokedAt   *time.Time
+	CreatedAt   time.Time
+	AuthVersion int64
 }
 type AuthorizationCode struct {
 	ID                  uuid.UUID
@@ -58,6 +59,18 @@ type AuthorizationCode struct {
 	ExpiresAt           time.Time
 	UsedAt              *time.Time
 	CreatedAt           time.Time
+	AuthVersion         int64
+	// SessionHash передаётся только при создании кода и повторно проверяется в БД.
+	SessionHash string
+}
+
+// GrantExchange атомарно заменяет исходный grant новым refresh-токеном.
+// Хеш секрета клиента — снимок успешно проверенных учётных данных клиента.
+type GrantExchange struct {
+	GrantType        string
+	SourceHash       string
+	ClientSecretHash *string
+	RefreshToken     RefreshToken
 }
 
 // AuthorizationRequest хранит неизменяемый контекст интерактивной авторизации.

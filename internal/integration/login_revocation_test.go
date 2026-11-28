@@ -310,10 +310,10 @@ func TestGlobalLogoutRevokesAllCredentialsHTTP(t *testing.T) {
 	if _, err := f.pool.Exec(ctx, `INSERT INTO oauth_clients(client_id,name,type) VALUES($1,'Проверка отзыва','public')`, clientID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.pool.Exec(ctx, `INSERT INTO refresh_tokens(token_hash,family_id,user_id,client_id,expires_at) VALUES($1,$2,$3,$4,now()+interval '1 hour')`, auth.HashSessionToken(clientID), uuid.New(), f.user.ID, clientID); err != nil {
+	if _, err := f.pool.Exec(ctx, `INSERT INTO refresh_tokens(token_hash,family_id,user_id,client_id,expires_at,auth_version) VALUES($1,$2,$3,$4,now()+interval '1 hour',$5)`, auth.HashSessionToken(clientID), uuid.New(), f.user.ID, clientID, f.user.AuthVersion); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.pool.Exec(ctx, `INSERT INTO oauth_authorization_codes(code_hash,client_id,user_id,redirect_uri,scope,expires_at) VALUES($1,$2,$3,'https://client.example/cb','openid',now()+interval '1 minute')`, auth.HashSessionToken(clientID+"-code"), clientID, f.user.ID); err != nil {
+	if _, err := f.pool.Exec(ctx, `INSERT INTO oauth_authorization_codes(code_hash,client_id,user_id,redirect_uri,scope,expires_at,auth_version) VALUES($1,$2,$3,'https://client.example/cb','openid',now()+interval '1 minute',$4)`, auth.HashSessionToken(clientID+"-code"), clientID, f.user.ID, f.user.AuthVersion); err != nil {
 		t.Fatal(err)
 	}
 	// Сессия создана до отзыва: после ответа она также должна стать недействительной.

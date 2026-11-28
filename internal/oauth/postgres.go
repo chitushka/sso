@@ -103,65 +103,33 @@ func (r *PostgresRepository) DeleteClient(ctx context.Context, id uuid.UUID) err
 	return err
 }
 
-const refreshCols = "id,token_hash,family_id,user_id,client_id,scope,expires_at,rotated_at,revoked_at,created_at"
+const refreshCols = "id,token_hash,family_id,user_id,client_id,scope,expires_at,rotated_at,revoked_at,created_at,auth_version"
 
 func scanRefreshToken(row pgx.Row) (RefreshToken, error) {
 	var t RefreshToken
-	err := row.Scan(&t.ID, &t.TokenHash, &t.FamilyID, &t.UserID, &t.ClientID, &t.Scope, &t.ExpiresAt, &t.RotatedAt, &t.RevokedAt, &t.CreatedAt)
+	err := row.Scan(&t.ID, &t.TokenHash, &t.FamilyID, &t.UserID, &t.ClientID, &t.Scope, &t.ExpiresAt, &t.RotatedAt, &t.RevokedAt, &t.CreatedAt, &t.AuthVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, storage.ErrNotFound
 	}
 	return t, err
 }
-func (r *PostgresRepository) CreateRefreshToken(ctx context.Context, t RefreshToken) (RefreshToken, error) {
-	tx, err := r.pool.Begin(ctx)
-	if err != nil {
-		return RefreshToken{}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	var active bool
-	if err := tx.QueryRow(ctx, `SELECT status='active' FROM users WHERE id=$1 FOR UPDATE`, t.UserID).Scan(&active); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return RefreshToken{}, storage.ErrNotFound
-		}
-		return RefreshToken{}, err
-	}
-	if !active {
-		return RefreshToken{}, storage.ErrNotFound
-	}
-	out, err := scanRefreshToken(tx.QueryRow(ctx, `INSERT INTO refresh_tokens(token_hash,family_id,user_id,client_id,scope,expires_at) VALUES($1,$2,$3,$4,$5,$6) RETURNING `+refreshCols, t.TokenHash, t.FamilyID, t.UserID, t.ClientID, t.Scope, t.ExpiresAt))
-	if err != nil {
-		return RefreshToken{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return RefreshToken{}, err
-	}
-	return out, nil
-}
 func (r *PostgresRepository) FindRefreshTokenByHash(ctx context.Context, hash string) (RefreshToken, error) {
 	return scanRefreshToken(r.pool.QueryRow(ctx, `SELECT `+refreshCols+` FROM refresh_tokens WHERE token_hash=$1`, hash))
 }
 
-// MarkRefreshTokenRotated flips the token to rotated atomically. The
-// rotated_at IS NULL guard means a concurrent refresh of the same token can
-// only win once; the loser gets ErrNotFound and the caller treats it as reuse.
-func (r *PostgresRepository) MarkRefreshTokenRotated(ctx context.Context, id uuid.UUID) error {
-	tag, err := r.pool.Exec(ctx, `UPDATE refresh_tokens SET rotated_at=now() WHERE id=$1 AND rotated_at IS NULL`, id)
+func (r *PostgresRepository) RevokeRefreshFamily(ctx context.Context, familyID uuid.UUID) error {
+	var userID uuid.UUID
+	err := r.pool.QueryRow(ctx, `SELECT user_id FROM refresh_tokens WHERE family_id=$1 LIMIT 1`, familyID).Scan(&userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return storage.ErrNotFound
-	}
-	return nil
-}
-func (r *PostgresRepository) RevokeRefreshFamily(ctx context.Context, familyID uuid.UUID) error {
-	_, err := r.pool.Exec(ctx, `UPDATE refresh_tokens SET revoked_at=now() WHERE family_id=$1 AND revoked_at IS NULL`, familyID)
-	return err
+	return r.revokeRefresh(ctx, userID, &familyID)
 }
 func (r *PostgresRepository) RevokeRefreshTokensByUser(ctx context.Context, userID uuid.UUID) error {
-	_, err := r.pool.Exec(ctx, `UPDATE refresh_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`, userID)
-	return err
+	return r.revokeRefresh(ctx, userID, nil)
 }
 func (r *PostgresRepository) GetConsent(ctx context.Context, userID uuid.UUID, clientID string) (UserConsent, error) {
 	var c UserConsent
@@ -175,18 +143,6 @@ func (r *PostgresRepository) SaveConsent(ctx context.Context, c UserConsent) err
 	_, err := r.pool.Exec(ctx, `INSERT INTO user_consents(user_id,client_id,scopes) VALUES($1,$2,$3)
 ON CONFLICT (user_id, client_id) DO UPDATE SET scopes=EXCLUDED.scopes, updated_at=now()`, c.UserID, c.ClientID, c.Scopes)
 	return err
-}
-func (r *PostgresRepository) CreateCode(ctx context.Context, c AuthorizationCode) (AuthorizationCode, error) {
-	err := r.pool.QueryRow(ctx, `INSERT INTO oauth_authorization_codes(code_hash,client_id,user_id,redirect_uri,scope,code_challenge,code_challenge_method,nonce,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,created_at`, c.CodeHash, c.ClientID, c.UserID, c.RedirectURI, c.Scope, c.CodeChallenge, c.CodeChallengeMethod, c.Nonce, c.ExpiresAt).Scan(&c.ID, &c.CreatedAt)
-	return c, err
-}
-func (r *PostgresRepository) ConsumeCode(ctx context.Context, hash string) (AuthorizationCode, error) {
-	var c AuthorizationCode
-	err := r.pool.QueryRow(ctx, `UPDATE oauth_authorization_codes SET used_at=now() WHERE code_hash=$1 AND used_at IS NULL AND expires_at>now() RETURNING id,code_hash,client_id,user_id,redirect_uri,scope,code_challenge,code_challenge_method,nonce,expires_at,created_at,used_at`, hash).Scan(&c.ID, &c.CodeHash, &c.ClientID, &c.UserID, &c.RedirectURI, &c.Scope, &c.CodeChallenge, &c.CodeChallengeMethod, &c.Nonce, &c.ExpiresAt, &c.CreatedAt, &c.UsedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return c, storage.ErrNotFound
-	}
-	return c, err
 }
 
 const authorizationRequestCols = "request_hash,response_type,client_id,redirect_uri,scope,state,code_challenge,code_challenge_method,nonce,expires_at"

@@ -55,6 +55,7 @@ var (
 	ErrConsentRequired = errors.New("consent_required")
 	ErrInvalidRedirect = errors.New("invalid post_logout_redirect_uri")
 	ErrLoginRequired   = errors.New("login required")
+	ErrRefreshReuse    = errors.New("refresh token reused")
 )
 
 func NewService(repo Repository, users users.Repository, sessions auth.SessionRepository, tokens auth.JWTIssuer, audit audit.Repository, secrets auth.PasswordHasher) *Service {
@@ -212,7 +213,7 @@ func (s *Service) issueAuthorization(ctx context.Context, c Client, userID uuid.
 	if err != nil {
 		return AuthorizeResult{}, err
 	}
-	_, err = s.repo.CreateCode(ctx, AuthorizationCode{CodeHash: hash, ClientID: c.ClientID, UserID: userID, RedirectURI: in.RedirectURI, Scope: in.Scope, CodeChallenge: in.CodeChallenge, CodeChallengeMethod: in.CodeChallengeMethod, Nonce: in.Nonce, ExpiresAt: time.Now().Add(5 * time.Minute)})
+	_, err = s.repo.CreateCode(ctx, AuthorizationCode{CodeHash: hash, ClientID: c.ClientID, UserID: userID, SessionHash: auth.HashSessionToken(in.SessionToken), RedirectURI: in.RedirectURI, Scope: in.Scope, CodeChallenge: in.CodeChallenge, CodeChallengeMethod: in.CodeChallengeMethod, Nonce: in.Nonce, ExpiresAt: time.Now().Add(5 * time.Minute)})
 	if err != nil {
 		return AuthorizeResult{}, err
 	}
@@ -390,7 +391,13 @@ func (s *Service) clientCredentialsGrant(ctx context.Context, in TokenInput) (To
 }
 func (s *Service) authenticateClient(ctx context.Context, clientID, clientSecret string) (Client, error) {
 	c, err := s.repo.FindClientByClientID(ctx, clientID)
-	if err != nil || !c.Enabled {
+	if errors.Is(err, storage.ErrNotFound) {
+		return Client{}, ErrInvalidClient
+	}
+	if err != nil {
+		return Client{}, err
+	}
+	if !c.Enabled {
 		return Client{}, ErrInvalidClient
 	}
 	if c.Type == ClientConfidential {
@@ -409,30 +416,33 @@ func (s *Service) codeGrant(ctx context.Context, in TokenInput) (TokenResult, er
 	if err != nil {
 		return TokenResult{}, err
 	}
-	code, err := s.repo.ConsumeCode(ctx, hashCode(in.Code))
+	code, err := s.repo.FindCodeByHash(ctx, hashCode(in.Code))
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			return TokenResult{}, ErrInvalidGrant
 		}
 		return TokenResult{}, err
 	}
-	if time.Now().After(code.ExpiresAt) {
-		return TokenResult{}, errors.New("code expired")
+	if code.UsedAt != nil || !time.Now().Before(code.ExpiresAt) {
+		return TokenResult{}, ErrInvalidGrant
 	}
 	if code.ClientID != in.ClientID || code.RedirectURI != in.RedirectURI {
-		return TokenResult{}, errors.New("invalid code")
+		return TokenResult{}, ErrInvalidGrant
 	}
 	if code.CodeChallenge != "" && !VerifyPKCES256(in.CodeVerifier, code.CodeChallenge) {
-		return TokenResult{}, errors.New("invalid pkce verifier")
+		return TokenResult{}, ErrInvalidGrant
 	}
 	u, err := s.users.FindByID(ctx, code.UserID)
 	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return TokenResult{}, ErrInvalidGrant
+		}
 		return TokenResult{}, err
 	}
-	if u.Status != users.StatusActive {
+	if u.Status != users.StatusActive || u.AuthVersion != code.AuthVersion {
 		return TokenResult{}, ErrInvalidGrant
 	}
-	return s.issue(ctx, u, c, code.Scope, code.Nonce, code.CreatedAt, uuid.New())
+	return s.issue(ctx, u, c, code.Scope, code.Nonce, code.CreatedAt, uuid.New(), in.GrantType, hashCode(in.Code))
 }
 func (s *Service) refreshGrant(ctx context.Context, in TokenInput) (TokenResult, error) {
 	c, err := s.authenticateClient(ctx, in.ClientID, in.ClientSecret)
@@ -443,36 +453,31 @@ func (s *Service) refreshGrant(ctx context.Context, in TokenInput) (TokenResult,
 		return TokenResult{}, ErrInvalidGrant
 	}
 	rt, err := s.repo.FindRefreshTokenByHash(ctx, hashCode(in.RefreshToken))
-	if err != nil || rt.ClientID != c.ClientID {
+	if err != nil {
+		if !errors.Is(err, storage.ErrNotFound) {
+			return TokenResult{}, err
+		}
 		return TokenResult{}, ErrInvalidGrant
 	}
-	if rt.RevokedAt != nil || time.Now().After(rt.ExpiresAt) {
+	if rt.ClientID != c.ClientID {
 		return TokenResult{}, ErrInvalidGrant
 	}
-	if rt.RotatedAt != nil {
-		// Reuse of an already-rotated token means it leaked: kill the whole family.
-		_ = s.repo.RevokeRefreshFamily(ctx, rt.FamilyID)
-		_ = s.audit.Write(ctx, audit.Event{Action: "refresh_token_reuse_detected", TargetType: "oauth_client", TargetID: c.ClientID})
+	if rt.RevokedAt != nil || !time.Now().Before(rt.ExpiresAt) {
 		return TokenResult{}, ErrInvalidGrant
 	}
 	u, err := s.users.FindByID(ctx, rt.UserID)
-	if err != nil || u.Status != users.StatusActive {
-		_ = s.repo.RevokeRefreshFamily(ctx, rt.FamilyID)
-		return TokenResult{}, ErrInvalidGrant
-	}
-	if err := s.repo.MarkRefreshTokenRotated(ctx, rt.ID); err != nil {
+	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
-			// Lost the rotation race: the token was already spent concurrently,
-			// which is indistinguishable from reuse — kill the whole family.
-			_ = s.repo.RevokeRefreshFamily(ctx, rt.FamilyID)
-			_ = s.audit.Write(ctx, audit.Event{Action: "refresh_token_reuse_detected", TargetType: "oauth_client", TargetID: c.ClientID})
 			return TokenResult{}, ErrInvalidGrant
 		}
 		return TokenResult{}, err
 	}
-	return s.issue(ctx, u, c, rt.Scope, "", rt.CreatedAt, rt.FamilyID)
+	if u.Status != users.StatusActive || u.AuthVersion != rt.AuthVersion {
+		return TokenResult{}, ErrInvalidGrant
+	}
+	return s.issue(ctx, u, c, rt.Scope, "", rt.CreatedAt, rt.FamilyID, in.GrantType, hashCode(in.RefreshToken))
 }
-func (s *Service) issue(ctx context.Context, u users.User, c Client, scope, nonce string, authTime time.Time, family uuid.UUID) (TokenResult, error) {
+func (s *Service) issue(ctx context.Context, u users.User, c Client, scope, nonce string, authTime time.Time, family uuid.UUID, grantType, sourceHash string) (TokenResult, error) {
 	access, exp, err := s.tokens.IssueOAuthAccessToken(ctx, u, c.ClientID, scope)
 	if err != nil {
 		return TokenResult{}, err
@@ -488,10 +493,13 @@ func (s *Service) issue(ctx context.Context, u users.User, c Client, scope, nonc
 			return TokenResult{}, err
 		}
 	}
-	// Запись refresh-токена — последний атомарный шлюз перед возвратом ответа:
-	// блокировка пользователя не может пересечься с выдачей готового набора токенов.
-	if _, err := s.repo.CreateRefreshToken(ctx, RefreshToken{TokenHash: refreshHash, FamilyID: family, UserID: u.ID, ClientID: c.ClientID, Scope: scope, ExpiresAt: time.Now().Add(s.refreshTTL)}); err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
+	// Подпись не удерживает блокировки. Исходный grant потребляется вместе
+	// с записью результата только после окончательной проверки в транзакции.
+	err = s.repo.ExchangeGrant(ctx, GrantExchange{GrantType: grantType, SourceHash: sourceHash, ClientSecretHash: c.ClientSecretHash,
+		RefreshToken: RefreshToken{TokenHash: refreshHash, FamilyID: family, UserID: u.ID, ClientID: c.ClientID, AuthVersion: u.AuthVersion, Scope: scope, ExpiresAt: time.Now().Add(s.refreshTTL)}})
+	if err != nil {
+		if errors.Is(err, ErrRefreshReuse) {
+			_ = s.audit.Write(ctx, audit.Event{Action: "refresh_token_reuse_detected", TargetType: "oauth_client", TargetID: c.ClientID})
 			return TokenResult{}, ErrInvalidGrant
 		}
 		return TokenResult{}, err

@@ -1244,6 +1244,25 @@ func TestConcurrentBlockWithSessionAndRefreshIssuance(t *testing.T) {
 	userRepo := users.NewPostgresRepository(pool)
 	sessionRepo := auth.NewPostgresSessionRepository(pool)
 	oauthRepo := oauth.NewPostgresRepository(pool, auth.NewArgon2idHasher())
+	clientID := "block-race-" + userID.String()
+	if _, err := pool.Exec(context.Background(), `INSERT INTO oauth_clients(client_id,name,type,redirect_uris) VALUES($1,'Конкурентный отзыв','public',ARRAY['https://client.example/cb'])`, clientID); err != nil {
+		t.Fatal(err)
+	}
+	_, sessionHash, err := auth.NewSessionToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sessionRepo.Create(context.Background(), auth.Session{UserID: userID, TokenHash: sessionHash, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	var codes []oauth.AuthorizationCode
+	for i := range 20 {
+		code, err := oauthRepo.CreateCode(context.Background(), oauth.AuthorizationCode{UserID: userID, ClientID: clientID, SessionHash: sessionHash, CodeHash: auth.HashSessionToken(fmt.Sprintf("code-%s-%d", userID, i)), RedirectURI: "https://client.example/cb"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		codes = append(codes, code)
+	}
 
 	type operationResult struct {
 		kind string
@@ -1263,7 +1282,7 @@ func TestConcurrentBlockWithSessionAndRefreshIssuance(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			_, err := oauthRepo.CreateRefreshToken(context.Background(), oauth.RefreshToken{TokenHash: fmt.Sprintf("refresh-%s-%d", userID, i), FamilyID: uuid.New(), UserID: userID, ClientID: "test-app", ExpiresAt: time.Now().Add(time.Hour)})
+			err := oauthRepo.ExchangeGrant(context.Background(), oauth.GrantExchange{GrantType: "authorization_code", SourceHash: codes[i].CodeHash, RefreshToken: oauth.RefreshToken{TokenHash: auth.HashSessionToken(fmt.Sprintf("refresh-%s-%d", userID, i)), FamilyID: uuid.New(), UserID: userID, ClientID: clientID, AuthVersion: codes[i].AuthVersion, ExpiresAt: time.Now().Add(time.Hour)}})
 			results <- operationResult{kind: "refresh", err: err}
 		}(i)
 	}
@@ -1282,7 +1301,7 @@ func TestConcurrentBlockWithSessionAndRefreshIssuance(t *testing.T) {
 		if result.kind == "block" && result.err != nil {
 			t.Fatalf("concurrent block failed: %v", result.err)
 		}
-		if result.kind != "block" && result.err != nil && !errors.Is(result.err, storage.ErrNotFound) {
+		if result.kind != "block" && result.err != nil && !errors.Is(result.err, storage.ErrNotFound) && !errors.Is(result.err, oauth.ErrInvalidGrant) {
 			t.Fatalf("concurrent %s issuance returned unexpected error: %v", result.kind, result.err)
 		}
 	}
@@ -1301,7 +1320,7 @@ func TestConcurrentBlockWithSessionAndRefreshIssuance(t *testing.T) {
 	if _, err := sessionRepo.Create(context.Background(), auth.Session{UserID: userID, TokenHash: "session-after-block-" + userID.String(), ExpiresAt: time.Now().Add(time.Hour)}); !errors.Is(err, storage.ErrNotFound) {
 		t.Fatalf("session issuance after block must fail closed: %v", err)
 	}
-	if _, err := oauthRepo.CreateRefreshToken(context.Background(), oauth.RefreshToken{TokenHash: "refresh-after-block-" + userID.String(), FamilyID: uuid.New(), UserID: userID, ClientID: "test-app", ExpiresAt: time.Now().Add(time.Hour)}); !errors.Is(err, storage.ErrNotFound) {
+	if err := oauthRepo.ExchangeGrant(context.Background(), oauth.GrantExchange{GrantType: "authorization_code", SourceHash: codes[0].CodeHash, RefreshToken: oauth.RefreshToken{TokenHash: auth.HashSessionToken("refresh-after-block-" + userID.String()), FamilyID: uuid.New(), UserID: userID, ClientID: clientID, ExpiresAt: time.Now().Add(time.Hour)}}); !errors.Is(err, oauth.ErrInvalidGrant) {
 		t.Fatalf("refresh issuance after block must fail closed: %v", err)
 	}
 }

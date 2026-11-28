@@ -15,13 +15,12 @@ type Repository interface {
 	RotateClientSecret(ctx context.Context, id uuid.UUID) (Client, string, error)
 	DeleteClient(ctx context.Context, id uuid.UUID) error
 	CreateCode(ctx context.Context, c AuthorizationCode) (AuthorizationCode, error)
-	ConsumeCode(ctx context.Context, hash string) (AuthorizationCode, error)
+	FindCodeByHash(ctx context.Context, hash string) (AuthorizationCode, error)
 	CreateAuthorizationRequest(ctx context.Context, req AuthorizationRequest) error
 	FindAuthorizationRequest(ctx context.Context, hash string) (AuthorizationRequest, error)
 	ConsumeAuthorizationRequest(ctx context.Context, hash string) (AuthorizationRequest, error)
-	CreateRefreshToken(ctx context.Context, t RefreshToken) (RefreshToken, error)
 	FindRefreshTokenByHash(ctx context.Context, hash string) (RefreshToken, error)
-	MarkRefreshTokenRotated(ctx context.Context, id uuid.UUID) error
+	ExchangeGrant(ctx context.Context, exchange GrantExchange) error
 	RevokeRefreshFamily(ctx context.Context, familyID uuid.UUID) error
 	RevokeRefreshTokensByUser(ctx context.Context, userID uuid.UUID) error
 	GetConsent(ctx context.Context, userID uuid.UUID, clientID string) (UserConsent, error)

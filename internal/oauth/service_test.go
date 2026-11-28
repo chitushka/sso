@@ -43,14 +43,11 @@ func (r *fakeRepo) CreateCode(_ context.Context, c AuthorizationCode) (Authoriza
 	r.codes[c.CodeHash] = c
 	return c, nil
 }
-func (r *fakeRepo) ConsumeCode(_ context.Context, hash string) (AuthorizationCode, error) {
+func (r *fakeRepo) FindCodeByHash(_ context.Context, hash string) (AuthorizationCode, error) {
 	c, ok := r.codes[hash]
-	if !ok || c.UsedAt != nil || time.Now().After(c.ExpiresAt) {
+	if !ok {
 		return AuthorizationCode{}, storage.ErrNotFound
 	}
-	now := time.Now()
-	c.UsedAt = &now
-	r.codes[hash] = c
 	return c, nil
 }
 func (r *fakeRepo) CreateAuthorizationRequest(_ context.Context, req AuthorizationRequest) error {
@@ -102,12 +99,6 @@ func (r *fakeRepo) DeleteClient(_ context.Context, id uuid.UUID) error {
 	}
 	return storage.ErrNotFound
 }
-func (r *fakeRepo) CreateRefreshToken(_ context.Context, t RefreshToken) (RefreshToken, error) {
-	t.ID = uuid.New()
-	t.CreatedAt = time.Now()
-	r.refresh[t.TokenHash] = t
-	return t, nil
-}
 func (r *fakeRepo) FindRefreshTokenByHash(_ context.Context, hash string) (RefreshToken, error) {
 	t, ok := r.refresh[hash]
 	if !ok {
@@ -115,19 +106,41 @@ func (r *fakeRepo) FindRefreshTokenByHash(_ context.Context, hash string) (Refre
 	}
 	return t, nil
 }
-func (r *fakeRepo) MarkRefreshTokenRotated(_ context.Context, id uuid.UUID) error {
+func (r *fakeRepo) ExchangeGrant(ctx context.Context, exchange GrantExchange) error {
 	now := time.Now()
-	for hash, t := range r.refresh {
-		if t.ID == id {
-			if t.RotatedAt != nil {
-				return storage.ErrNotFound
-			}
-			t.RotatedAt = &now
-			r.refresh[hash] = t
-			return nil
-		}
+	t := exchange.RefreshToken
+	c := r.clients[t.ClientID]
+	if !c.Enabled {
+		return ErrInvalidClient
 	}
-	return storage.ErrNotFound
+	switch exchange.GrantType {
+	case "authorization_code":
+		source, ok := r.codes[exchange.SourceHash]
+		if !ok || source.UsedAt != nil || !now.Before(source.ExpiresAt) || source.UserID != t.UserID || source.ClientID != t.ClientID || source.AuthVersion != t.AuthVersion || source.Scope != t.Scope {
+			return ErrInvalidGrant
+		}
+		source.UsedAt = &now
+		r.codes[exchange.SourceHash] = source
+	case "refresh_token":
+		source, ok := r.refresh[exchange.SourceHash]
+		if !ok || source.RevokedAt != nil || !now.Before(source.ExpiresAt) || source.UserID != t.UserID || source.ClientID != t.ClientID || source.AuthVersion != t.AuthVersion || source.Scope != t.Scope || source.FamilyID != t.FamilyID {
+			return ErrInvalidGrant
+		}
+		if source.RotatedAt != nil {
+			if err := r.RevokeRefreshFamily(ctx, source.FamilyID); err != nil {
+				return err
+			}
+			return ErrRefreshReuse
+		}
+		source.RotatedAt = &now
+		r.refresh[exchange.SourceHash] = source
+	default:
+		return ErrInvalidGrant
+	}
+	t.ID = uuid.New()
+	t.CreatedAt = now
+	r.refresh[t.TokenHash] = t
+	return nil
 }
 func (r *fakeRepo) RevokeRefreshFamily(_ context.Context, familyID uuid.UUID) error {
 	now := time.Now()
