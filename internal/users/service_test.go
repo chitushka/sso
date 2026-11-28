@@ -61,7 +61,7 @@ func (c *cacheInvalidator) Invalidate(userID uuid.UUID) { c.userID = userID }
 func TestCreatePendingIssuesActivationTokenAndSendsEmail(t *testing.T) {
 	repo := &serviceRepository{}
 	mail := &serviceMailer{}
-	svc := NewService(repo, serviceHasher{}, serviceAudit{}).WithEmailActivation(mail, "https://sso.example.org/")
+	svc := NewService(repo, repo, serviceHasher{}, serviceAudit{}).WithEmailActivation(mail, "https://sso.example.org/")
 	u, err := svc.Create(context.Background(), CreateUserInput{Username: "pending", Email: "user@example.org", Password: "long-enough-password", Status: StatusPending}, "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +84,7 @@ func TestUpdateInvalidatesAccessStateCache(t *testing.T) {
 	userID := uuid.New()
 	repo := &serviceRepository{user: User{ID: userID, Username: "user", Email: "user@example.org", Status: StatusActive}}
 	cache := &cacheInvalidator{}
-	svc := NewService(repo, nil, serviceAudit{}).WithTokenCache(cache)
+	svc := NewService(repo, repo, nil, serviceAudit{}).WithTokenCache(cache)
 
 	_, err := svc.Update(context.Background(), userID, UpdateUserInput{Username: "user", Email: "user@example.org", Status: StatusBlocked})
 	if err != nil {
@@ -98,7 +98,7 @@ func TestUpdateInvalidatesAccessStateCache(t *testing.T) {
 func TestUpdateCannotRestoreDeletedUser(t *testing.T) {
 	userID := uuid.New()
 	repo := &serviceRepository{user: User{ID: userID, Username: "user", Email: "user@example.org", Status: StatusDeleted}}
-	svc := NewService(repo, nil, serviceAudit{})
+	svc := NewService(repo, repo, nil, serviceAudit{})
 
 	_, err := svc.Update(context.Background(), userID, UpdateUserInput{Username: "user", Email: "user@example.org", Status: StatusActive})
 	if !errors.Is(err, ErrDeletedUserRestore) {

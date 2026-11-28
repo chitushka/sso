@@ -10,9 +10,8 @@ import (
 )
 
 type Service struct {
-	repo   Repository
-	audit  audit.Repository
-	groups GroupRepository
+	repo  Repository
+	audit audit.Repository
 }
 
 func NewService(repo Repository, audit audit.Repository) *Service {

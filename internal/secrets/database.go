@@ -36,9 +36,8 @@ type secretMutation struct {
 	ciphertext string
 }
 
-// EnsureDatabaseKey verifies at startup that the configured key can decrypt
-// every encrypted data class. On first use it creates an encrypted verifier
-// only after existing ciphertext has been checked.
+// EnsureDatabaseKey проверяет ключ запуска. Первичная запись проверочного
+// значения разрешена только до появления обратимо зашифрованных секретов.
 func EnsureDatabaseKey(ctx context.Context, pool *pgxpool.Pool, encryptor Encryptor) error {
 	tx, err := pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -48,7 +47,11 @@ func EnsureDatabaseKey(ctx context.Context, pool *pgxpool.Pool, encryptor Encryp
 	if err := lockDatabaseKey(ctx, tx); err != nil {
 		return err
 	}
-	if err := verifyOrInitializeDatabaseKey(ctx, tx, encryptor); err != nil {
+	err = verifyDatabaseKey(ctx, tx, encryptor)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = initializeDatabaseKey(ctx, tx, encryptor)
+	}
+	if err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -68,7 +71,7 @@ func RotateDatabaseKey(ctx context.Context, pool *pgxpool.Pool, oldEncryptor, ne
 	if _, err := tx.Exec(ctx, `LOCK TABLE encryption_key_metadata,ldap_providers,oidc_signing_keys,identity_providers,users IN ACCESS EXCLUSIVE MODE`); err != nil {
 		return err
 	}
-	if err := verifyOrInitializeDatabaseKey(ctx, tx, oldEncryptor); err != nil {
+	if err := verifyDatabaseKey(ctx, tx, oldEncryptor); err != nil {
 		return fmt.Errorf("current encryption key verification failed: %w", err)
 	}
 	mutations, err := loadSecrets(ctx, tx, oldEncryptor)
@@ -101,23 +104,34 @@ func lockDatabaseKey(ctx context.Context, tx pgx.Tx) error {
 	return err
 }
 
-func verifyOrInitializeDatabaseKey(ctx context.Context, tx pgx.Tx, encryptor Encryptor) error {
+func verifyDatabaseKey(ctx context.Context, tx pgx.Tx, encryptor Encryptor) error {
 	var verifier string
 	err := tx.QueryRow(ctx, `SELECT verifier FROM encryption_key_metadata WHERE id=1 FOR UPDATE`).Scan(&verifier)
-	if err == nil {
-		plain, err := encryptor.Decrypt(verifier)
-		if err != nil || subtle.ConstantTimeCompare([]byte(plain), []byte(databaseKeyVerifierPlain)) != 1 {
-			return errors.New("configured encryption key does not match the database")
-		}
-		return nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+	if err != nil {
 		return err
 	}
-	if _, err := loadSecrets(ctx, tx, encryptor); err != nil {
-		return fmt.Errorf("validate existing encrypted data: %w", err)
+	plain, err := encryptor.Decrypt(verifier)
+	if err != nil || subtle.ConstantTimeCompare([]byte(plain), []byte(databaseKeyVerifierPlain)) != 1 {
+		return errors.New("configured encryption key does not match the database")
 	}
-	verifier, err = encryptor.Encrypt(databaseKeyVerifierPlain)
+	return nil
+}
+
+func initializeDatabaseKey(ctx context.Context, tx pgx.Tx, encryptor Encryptor) error {
+	var hasSecrets bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM ldap_providers WHERE bind_password <> ''
+		UNION ALL SELECT 1 FROM oidc_signing_keys WHERE private_key_pem <> ''
+		UNION ALL SELECT 1 FROM identity_providers WHERE client_secret <> ''
+		UNION ALL SELECT 1 FROM users WHERE mfa_secret <> ''
+	)`).Scan(&hasSecrets)
+	if err != nil {
+		return err
+	}
+	if hasSecrets {
+		return errors.New("database encryption key metadata is missing")
+	}
+	verifier, err := encryptor.Encrypt(databaseKeyVerifierPlain)
 	if err != nil {
 		return err
 	}

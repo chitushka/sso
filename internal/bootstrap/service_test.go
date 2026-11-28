@@ -4,11 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/chitushka/sso/internal/audit"
-	"github.com/chitushka/sso/internal/rbac"
-	"github.com/chitushka/sso/internal/storage"
 	"github.com/chitushka/sso/internal/users"
 	"github.com/google/uuid"
 )
@@ -24,151 +21,67 @@ func (f *fakeAudit) Write(_ context.Context, e audit.Event) error {
 	return nil
 }
 
-type fakeUsersRepo struct {
-	items []users.User
+type fakeRepository struct {
+	items       []users.User
+	createCalls int
+	err         error
 }
 
-func (f *fakeUsersRepo) Create(ctx context.Context, u users.User) (users.User, error) {
-	for _, existing := range f.items {
-		if existing.Username == u.Username {
-			return users.User{}, storage.ErrConflict
-		}
+func (f *fakeRepository) Count(context.Context) (int64, error) { return int64(len(f.items)), nil }
+func (f *fakeRepository) CreateFirstAdmin(_ context.Context, username, email, hash string) (users.User, error) {
+	f.createCalls++
+	if f.err != nil {
+		return users.User{}, f.err
 	}
-	now := time.Now()
-	u.ID = uuid.New()
-	u.CreatedAt = now
-	u.UpdatedAt = now
+	if len(f.items) != 0 {
+		return users.User{}, ErrAlreadyInitialized
+	}
+	u := users.User{ID: uuid.New(), Username: username, Email: email, PasswordHash: &hash, Source: users.SourceLocal, Status: users.StatusActive}
 	f.items = append(f.items, u)
 	return u, nil
 }
-func (f *fakeUsersRepo) UpsertLDAP(ctx context.Context, u users.User) (users.User, error) {
-	return users.User{}, storage.ErrNotFound
-}
-func (f *fakeUsersRepo) FindByID(ctx context.Context, id uuid.UUID) (users.User, error) {
-	for _, u := range f.items {
-		if u.ID == id {
-			return u, nil
-		}
-	}
-	return users.User{}, storage.ErrNotFound
-}
-func (f *fakeUsersRepo) FindByUsername(ctx context.Context, username string) (users.User, error) {
-	for _, u := range f.items {
-		if u.Username == username {
-			return u, nil
-		}
-	}
-	return users.User{}, storage.ErrNotFound
-}
-func (f *fakeUsersRepo) List(context.Context, int, int) ([]users.User, error)         { return f.items, nil }
-func (f *fakeUsersRepo) Update(ctx context.Context, u users.User) (users.User, error) { return u, nil }
-func (f *fakeUsersRepo) SetPasswordHash(ctx context.Context, id uuid.UUID, hash string) error {
-	return nil
-}
-func (f *fakeUsersRepo) SetEmailVerified(context.Context, uuid.UUID, bool) error { return nil }
-func (f *fakeUsersRepo) SetMFA(context.Context, uuid.UUID, bool, string) error   { return nil }
-func (f *fakeUsersRepo) ConsumeMFACounter(context.Context, uuid.UUID, int64) (bool, error) {
-	return true, nil
-}
-func (f *fakeUsersRepo) FindByEmail(ctx context.Context, email string) (users.User, error) {
-	for _, u := range f.items {
-		if u.Email == email {
-			return u, nil
-		}
-	}
-	return users.User{}, storage.ErrNotFound
-}
-func (f *fakeUsersRepo) TouchLastLogin(ctx context.Context, id uuid.UUID) error   { return nil }
-func (f *fakeUsersRepo) InvalidateTokens(ctx context.Context, id uuid.UUID) error { return nil }
-func (f *fakeUsersRepo) AccessState(context.Context, uuid.UUID) (bool, *time.Time, error) {
-	return true, nil, nil
-}
-func (f *fakeUsersRepo) Count(ctx context.Context) (int64, error) { return int64(len(f.items)), nil }
-
-type fakeRBAC struct {
-	role        rbac.Role
-	assigned    bool
-	missingRole bool
-}
-
-func (f *fakeRBAC) ListRoles(context.Context) ([]rbac.Role, error) { return []rbac.Role{f.role}, nil }
-func (f *fakeRBAC) CreateRole(_ context.Context, role rbac.Role) (rbac.Role, error) {
-	return role, nil
-}
-func (f *fakeRBAC) FindRoleByCode(_ context.Context, code string) (rbac.Role, error) {
-	if f.missingRole || code != "admin" {
-		return rbac.Role{}, storage.ErrNotFound
-	}
-	if f.role.ID == uuid.Nil {
-		f.role = rbac.Role{ID: uuid.New(), Code: "admin", Name: "Administrator"}
-	}
-	return f.role, nil
-}
-func (f *fakeRBAC) FindRoleByID(context.Context, uuid.UUID) (rbac.Role, error) {
-	return f.role, nil
-}
-func (f *fakeRBAC) UpdateRole(_ context.Context, role rbac.Role) (rbac.Role, error) {
-	return role, nil
-}
-func (f *fakeRBAC) DeleteRole(context.Context, uuid.UUID) error                { return nil }
-func (f *fakeRBAC) ListPermissions(context.Context) ([]rbac.Permission, error) { return nil, nil }
-func (f *fakeRBAC) ListUserRoles(context.Context, uuid.UUID) ([]rbac.Role, error) {
-	return nil, nil
-}
-func (f *fakeRBAC) ListRolePermissions(context.Context, uuid.UUID) ([]rbac.Permission, error) {
-	return nil, nil
-}
-func (f *fakeRBAC) AssignRoleToUser(context.Context, uuid.UUID, uuid.UUID) error {
-	f.assigned = true
-	return nil
-}
-func (f *fakeRBAC) RemoveRoleFromUser(context.Context, uuid.UUID, uuid.UUID) error { return nil }
-func (f *fakeRBAC) AssignPermissionToRole(context.Context, uuid.UUID, uuid.UUID) error {
-	return nil
-}
-func (f *fakeRBAC) RemovePermissionFromRole(context.Context, uuid.UUID, uuid.UUID) error {
-	return nil
-}
-func (f *fakeRBAC) HasPermission(context.Context, uuid.UUID, string, string) (bool, error) {
-	return false, nil
-}
 
 func TestStatusBeforeBootstrap(t *testing.T) {
-	svc := NewService(&fakeUsersRepo{}, fakeHasher{}, &fakeRBAC{missingRole: true}, &fakeAudit{})
+	svc := NewService(&fakeRepository{}, fakeHasher{}, &fakeAudit{})
 	status, err := svc.Status(context.Background())
-	if err != nil {
-		t.Fatalf("Status returned error: %v", err)
-	}
-	if status.Initialized {
-		t.Fatal("expected initialized=false")
+	if err != nil || status.Initialized {
+		t.Fatalf("пустая система не должна быть инициализирована: %v", err)
 	}
 }
 
 func TestCreateAdmin(t *testing.T) {
-	repo := &fakeUsersRepo{}
-	auditRepo := &fakeAudit{}
-	rbacRepo := &fakeRBAC{}
-	svc := NewService(repo, fakeHasher{}, rbacRepo, auditRepo)
+	repo, auditRepo := &fakeRepository{}, &fakeAudit{}
+	svc := NewService(repo, fakeHasher{}, auditRepo)
 	u, err := svc.CreateAdmin(context.Background(), CreateAdminInput{Username: "admin", Email: "admin@example.com", Password: "StrongPassword123"}, "127.0.0.1", "test")
 	if err != nil {
-		t.Fatalf("CreateAdmin returned error: %v", err)
+		t.Fatal(err)
 	}
-	if u.Username != "admin" || u.Source != users.SourceLocal || u.Status != users.StatusActive {
-		t.Fatalf("unexpected user: %+v", u)
+	if u.Username != "admin" || u.Source != users.SourceLocal || u.Status != users.StatusActive || repo.createCalls != 1 {
+		t.Fatal("первый администратор не создан через транзакционный порт")
 	}
-	if !rbacRepo.assigned {
-		t.Fatal("expected admin role assignment")
-	}
-	if len(auditRepo.events) == 0 || auditRepo.events[len(auditRepo.events)-1].Action != "bootstrap_completed" {
-		t.Fatalf("expected bootstrap_completed audit event, got %+v", auditRepo.events)
+	if len(auditRepo.events) != 1 || auditRepo.events[0].Action != "bootstrap_completed" {
+		t.Fatal("успешный bootstrap не записан в аудит")
 	}
 }
 
 func TestCreateAdminAlreadyInitialized(t *testing.T) {
-	repo := &fakeUsersRepo{items: []users.User{{ID: uuid.New(), Username: "admin"}}}
-	svc := NewService(repo, fakeHasher{}, &fakeRBAC{missingRole: true}, &fakeAudit{})
+	repo := &fakeRepository{items: []users.User{{ID: uuid.New(), Username: "admin"}}}
+	svc := NewService(repo, fakeHasher{}, &fakeAudit{})
 	_, err := svc.CreateAdmin(context.Background(), CreateAdminInput{Username: "other", Email: "other@example.com", Password: "StrongPassword123"}, "127.0.0.1", "test")
-	if !errors.Is(err, ErrAlreadyInitialized) {
-		t.Fatalf("expected ErrAlreadyInitialized, got %v", err)
+	if !errors.Is(err, ErrAlreadyInitialized) || repo.createCalls != 0 {
+		t.Fatalf("повторный bootstrap не отклонён до записи: %v", err)
+	}
+}
+
+func TestCreateAdminDoesNotBypassRepositoryFailure(t *testing.T) {
+	failure := errors.New("тестовый отказ транзакции")
+	repo, auditRepo := &fakeRepository{err: failure}, &fakeAudit{}
+	svc := NewService(repo, fakeHasher{}, auditRepo)
+	_, err := svc.CreateAdmin(context.Background(), CreateAdminInput{Username: "admin", Email: "admin@example.com", Password: "StrongPassword123"}, "127.0.0.1", "test")
+	if !errors.Is(err, failure) || len(repo.items) != 0 || repo.createCalls != 1 {
+		t.Fatal("после отказа выполнено создание пользователя в обход транзакции")
+	}
+	if len(auditRepo.events) != 1 || auditRepo.events[0].Action != "bootstrap_failed" {
+		t.Fatal("отказ bootstrap не записан в аудит")
 	}
 }

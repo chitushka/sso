@@ -1,3 +1,32 @@
-DROP TABLE IF EXISTS audit_logs;
-DROP TABLE IF EXISTS sessions;
-DROP TABLE IF EXISTS users;
+-- Полный откат начальной схемы; расширение PostgreSQL остаётся доступным базе.
+DROP TABLE public.audit_logs,
+    public.broker_login_states,
+    public.encryption_key_metadata,
+    public.federated_identities,
+    public.group_roles,
+    public.groups,
+    public.identity_providers,
+    public.ldap_group_mappings,
+    public.ldap_providers,
+    public.login_attempts,
+    public.mfa_login_challenges,
+    public.mfa_recovery_codes,
+    public.oauth_authorization_codes,
+    public.oauth_authorization_requests,
+    public.oauth_clients,
+    public.oidc_signing_keys,
+    public.one_time_tokens,
+    public.permissions,
+    public.rate_limit_buckets,
+    public.refresh_tokens,
+    public.role_permissions,
+    public.roles,
+    public.sessions,
+    public.user_consents,
+    public.user_groups,
+    public.user_roles,
+    public.users;
+
+DROP FUNCTION public.revoke_login_credentials();
+DROP FUNCTION public.advance_auth_version();
+DROP FUNCTION public.write_security_audit();

@@ -47,6 +47,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 		pool.Close()
 		return nil, err
 	}
+	if err := dbmigrate.CheckSchema(ctx, pool); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("verify database schema: %w", err)
+	}
 	userRepo := users.NewPostgresRepository(pool)
 	// Кэш с коротким TTL уменьшает число проверок отзыва в БД для BearerAuth.
 	// Блокировка и выход на всех устройствах явно сбрасывают его для немедленного эффекта.
@@ -54,7 +58,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 	sessionRepo := auth.NewPostgresSessionRepository(pool)
 	auditRepo := audit.NewPostgresRepository(pool)
 	rbacRepo := rbac.NewPostgresRepository(pool)
-	rbacSvc := rbac.NewService(rbacRepo, auditRepo).WithGroups(rbacRepo)
+	rbacSvc := rbac.NewService(rbacRepo, auditRepo)
 	passwords := auth.NewArgon2idHasher()
 	encryptor := secrets.NewAESGCM(cfg.Security.EncryptionKey)
 	if err := secrets.EnsureDatabaseKey(ctx, pool, encryptor); err != nil {
@@ -82,8 +86,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 		WithLoginLimiters(
 			middleware.NewPostgresTokenBucketLimiter(pool, auth.PasswordLoginRate, auth.PasswordLoginBurst),
 			middleware.NewPostgresTokenBucketLimiter(pool, auth.MFALoginRate, auth.MFALoginBurst))
-	userSvc := users.NewService(userRepo, passwords, auditRepo).WithTokenCache(accessCache).WithEmailActivation(mail, cfg.OIDC.Issuer)
-	bootstrapSvc := bootstrap.NewService(userRepo, passwords, rbacRepo, auditRepo).WithAtomic(bootstrap.NewPostgresRepository(pool))
+	userSvc := users.NewService(userRepo, userRepo, passwords, auditRepo).WithTokenCache(accessCache).WithEmailActivation(mail, cfg.OIDC.Issuer)
+	bootstrapSvc := bootstrap.NewService(bootstrap.NewPostgresRepository(pool), passwords, auditRepo)
 	oauthRepo := oauth.NewPostgresRepository(pool, passwords)
 	oauthSvc := oauth.NewService(oauthRepo, userRepo, sessionRepo, tokens, auditRepo, passwords).WithTokenVerifier(tokens).WithRefreshTTL(cfg.Token.RefreshTTL)
 	accountSvc.WithTokenCache(accessCache)

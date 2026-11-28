@@ -18,10 +18,9 @@ import (
 	"github.com/chitushka/sso/internal/auth"
 	"github.com/chitushka/sso/internal/oauth"
 	"github.com/chitushka/sso/internal/users"
-	"github.com/chitushka/sso/migrations"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const grantRedirectURI = "https://grant.example/callback"
@@ -495,61 +494,16 @@ func TestOAuthFailedExchangeDoesNotSpendGrant(t *testing.T) {
 	}
 }
 
-func TestOAuthGrantMigrationRejectsLegacyGrants(t *testing.T) {
-	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testDatabaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	down, err := migrations.FS.ReadFile("000020_oauth_grant_versions.down.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	up, err := migrations.FS.ReadFile("000020_oauth_grant_versions.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatal(err)
-	}
-	userID := uuid.New()
-	clientID := "legacy-" + userID.String()
-	if _, err := tx.Exec(ctx, `INSERT INTO users(id,username,email,status,source) VALUES($1,$2,$2||'@example.test','active','local')`, userID, clientID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO oauth_clients(client_id,name,type) VALUES($1,'Старые grants','public')`, clientID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO oauth_authorization_codes(code_hash,user_id,client_id,redirect_uri,scope,expires_at) VALUES($1,$2,$3,'https://client.example/cb','openid',now()+interval '1 hour')`, auth.HashSessionToken(clientID), userID, clientID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO refresh_tokens(token_hash,user_id,client_id,family_id,expires_at) VALUES($1,$2,$3,$4,now()+interval '1 hour')`, auth.HashSessionToken(clientID), userID, clientID, uuid.New()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(ctx, string(up)); err != nil {
-		t.Fatal(err)
-	}
-	var used, revoked bool
-	if err := tx.QueryRow(ctx, `SELECT used_at IS NOT NULL FROM oauth_authorization_codes WHERE user_id=$1`, userID).Scan(&used); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.QueryRow(ctx, `SELECT revoked_at IS NOT NULL FROM refresh_tokens WHERE user_id=$1`, userID).Scan(&revoked); err != nil {
-		t.Fatal(err)
-	}
-	if !used || !revoked {
-		t.Fatal("миграция оставила grants без подтверждённой версии")
-	}
-	var auditCount int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM audit_logs a JOIN oauth_authorization_codes c ON a.target_id=c.id::text WHERE a.action='security.oauth_authorization_codes.update' AND c.user_id=$1`, userID).Scan(&auditCount); err != nil {
-		t.Fatal(err)
-	}
-	if auditCount != 1 {
-		t.Fatal("отзыв старого authorization code не записан в аудит")
+func TestOAuthGrantsRequireAuthVersion(t *testing.T) {
+	f := newOAuthFixture(t, false)
+	for _, query := range []string{
+		`INSERT INTO oauth_authorization_codes(code_hash,user_id,client_id,redirect_uri,scope,expires_at) VALUES($1,$2,$3,'https://grant.example/callback','openid',now()+interval '1 hour')`,
+		`INSERT INTO refresh_tokens(token_hash,user_id,client_id,family_id,expires_at) VALUES($1,$2,$3,gen_random_uuid(),now()+interval '1 hour')`,
+	} {
+		_, err := f.pool.Exec(context.Background(), query, auth.HashSessionToken(uuid.NewString()), f.user.ID, f.client.ClientID)
+		var pe *pgconn.PgError
+		if !errors.As(err, &pe) || pe.Code != "23502" || pe.ColumnName != "auth_version" {
+			t.Fatalf("grant без подтверждённой версии принят: %v", err)
+		}
 	}
 }

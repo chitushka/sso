@@ -32,16 +32,16 @@ func TestLatestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version != 20 {
-		t.Fatalf("latest migration = %d, want 20", version)
+	if version != 1 {
+		t.Fatalf("версия начальной схемы = %d, ожидалась 1", version)
 	}
 }
 
 func TestCheckSchema(t *testing.T) {
-	if err := CheckSchema(context.Background(), schemaDB{row: schemaRow{version: 20}}); err != nil {
+	if err := CheckSchema(context.Background(), schemaDB{row: schemaRow{version: 1}}); err != nil {
 		t.Fatal(err)
 	}
-	for _, row := range []schemaRow{{version: 19}, {version: 20, dirty: true}, {err: errors.New("missing table")}} {
+	for _, row := range []schemaRow{{version: 0}, {version: 2}, {version: 20}, {version: 1, dirty: true}, {err: errors.New("missing table")}} {
 		if err := CheckSchema(context.Background(), schemaDB{row: row}); err == nil {
 			t.Fatalf("expected schema check failure for %+v", row)
 		}

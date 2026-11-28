@@ -7,9 +7,9 @@ import (
 )
 
 type Repository interface {
+	GroupRepository
 	ListRoles(ctx context.Context) ([]Role, error)
 	CreateRole(ctx context.Context, role Role) (Role, error)
-	FindRoleByCode(ctx context.Context, code string) (Role, error)
 	FindRoleByID(ctx context.Context, id uuid.UUID) (Role, error)
 	UpdateRole(ctx context.Context, role Role) (Role, error)
 	DeleteRole(ctx context.Context, id uuid.UUID) error

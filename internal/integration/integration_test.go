@@ -427,7 +427,7 @@ func pendingActivationEndToEnd(t *testing.T) {
 	auditRepo := audit.NewPostgresRepository(pool)
 	hasher := auth.NewArgon2idHasher()
 	mail := &captureMailer{}
-	userSvc := users.NewService(userRepo, hasher, auditRepo).WithEmailActivation(mail, "https://sso.example.org")
+	userSvc := users.NewService(userRepo, userRepo, hasher, auditRepo).WithEmailActivation(mail, "https://sso.example.org")
 	created, err := userSvc.Create(ctx, users.CreateUserInput{Username: "pending-e2e", Email: "pending-e2e@example.org", Password: "PendingPassword1!", Status: users.StatusPending}, "127.0.0.1", "integration-test")
 	if err != nil {
 		t.Fatal(err)
@@ -1358,6 +1358,7 @@ func TestMigrationUpDownRoundTrip(t *testing.T) {
 		pool.Close()
 		t.Fatalf("schema after up: %v", err)
 	}
+	assertFreshInstallation(t, pool, testURL.String())
 	pool.Close()
 
 	if err := dbmigrate.Down(testURL.String()); err != nil {

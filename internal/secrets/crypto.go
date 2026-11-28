@@ -45,8 +45,7 @@ func (e *AESGCM) Encrypt(plaintext string) (string, error) {
 	return prefix + base64.RawStdEncoding.EncodeToString(sealed), nil
 }
 
-// Decrypt accepts only versioned ciphertext. Plaintext compatibility would
-// silently turn corrupted or legacy database values into live credentials.
+// Decrypt принимает только шифротекст текущего формата AES-256-GCM.
 func (e *AESGCM) Decrypt(stored string) (string, error) {
 	if !strings.HasPrefix(stored, prefix) {
 		return "", errors.New("secret is not encrypted")

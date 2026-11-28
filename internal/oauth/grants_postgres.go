@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const codeCols = "id,code_hash,client_id,user_id,redirect_uri,scope,COALESCE(code_challenge,''),COALESCE(code_challenge_method,''),COALESCE(nonce,''),expires_at,created_at,used_at,auth_version"
+const codeCols = "id,code_hash,client_id,user_id,redirect_uri,scope,code_challenge,code_challenge_method,nonce,expires_at,created_at,used_at,auth_version"
 
 func scanCode(row pgx.Row) (AuthorizationCode, error) {
 	var c AuthorizationCode

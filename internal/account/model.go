@@ -16,31 +16,21 @@ const (
 	PurposeEmailVerify   = "email_verify"
 )
 
-// TokenRepository stores hashed one-time tokens (password reset, email verify).
-type TokenRepository interface {
-	Create(ctx context.Context, userID uuid.UUID, purpose, tokenHash string, expiresAt time.Time) error
-	Consume(ctx context.Context, purpose, tokenHash string) (uuid.UUID, error)
-}
-
-// RecoveryCodeRepository stores hashed MFA recovery codes.
+// RecoveryCodeRepository потребляет и удаляет хешированные коды восстановления MFA.
 type RecoveryCodeRepository interface {
-	Replace(ctx context.Context, userID uuid.UUID, codeHashes []string) error
 	Consume(ctx context.Context, userID uuid.UUID, codeHash string) (bool, error)
 	DeleteAll(ctx context.Context, userID uuid.UUID) error
 }
 
-// AtomicRepository owns security-sensitive multi-table state transitions.
-type AtomicRepository interface {
+// CredentialRepository хранит одноразовые токены и атомарно изменяет
+// учётные данные вместе с потреблением токена, отзывом и обязательным аудитом.
+type CredentialRepository interface {
+	Create(ctx context.Context, userID uuid.UUID, purpose, tokenHash string, expiresAt time.Time) error
 	RotateEmailVerification(ctx context.Context, userID uuid.UUID, tokenHash string, expiresAt, notBefore time.Time) error
 	ResetPassword(ctx context.Context, tokenHash, passwordHash string) (uuid.UUID, error)
 	ChangePassword(ctx context.Context, userID uuid.UUID, currentHash, newHash string) error
 	VerifyEmail(ctx context.Context, tokenHash string) (uuid.UUID, error)
 	ActivateMFA(ctx context.Context, userID uuid.UUID, encryptedSecret string, codeHashes []string) error
-}
-
-type CredentialRepository interface {
-	TokenRepository
-	AtomicRepository
 }
 
 func newToken() (raw, hash string, err error) {

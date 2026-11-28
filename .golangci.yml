@@ -20,9 +20,3 @@ linters:
       - path: _test\.go
         linters:
           - gosec
-      # go-ldap's DialURL replacement changes the dial API surface; the deprecated
-      # calls are stable and this is tracked for a dedicated cleanup.
-      - path: internal/ldap/client\.go
-        linters:
-          - staticcheck
-        text: "SA1019"

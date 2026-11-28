@@ -66,10 +66,10 @@ func newLoginFixture(t *testing.T, withMFA bool) *loginFixture {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := f.users.SetMFA(ctx, f.user.ID, true, encrypted); err != nil {
+		if err := f.users.SetMFA(ctx, f.user.ID, false, encrypted); err != nil {
 			t.Fatal(err)
 		}
-		if err := account.NewPostgresRecoveryCodeRepository(pool).Replace(ctx, f.user.ID, []string{account.HashToken("recovery-one"), account.HashToken("recovery-two")}); err != nil {
+		if err := f.credentials.ActivateMFA(ctx, f.user.ID, encrypted, []string{account.HashToken("recovery-one"), account.HashToken("recovery-two")}); err != nil {
 			t.Fatal(err)
 		}
 		f.user, err = f.users.FindByID(ctx, f.user.ID)

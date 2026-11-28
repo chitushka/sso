@@ -23,21 +23,17 @@ func (m *memUsers) FindByUsername(_ context.Context, username string) (users.Use
 	}
 	return m.u, nil
 }
-func (m *memUsers) List(_ context.Context, _, _ int) ([]users.User, error)         { return nil, nil }
-func (m *memUsers) Update(_ context.Context, u users.User) (users.User, error)     { return u, nil }
-func (m *memUsers) SetPasswordHash(_ context.Context, _ uuid.UUID, _ string) error { return nil }
-func (m *memUsers) SetEmailVerified(_ context.Context, _ uuid.UUID, _ bool) error  { return nil }
-func (m *memUsers) SetMFA(_ context.Context, _ uuid.UUID, _ bool, _ string) error  { return nil }
+func (m *memUsers) List(_ context.Context, _, _ int) ([]users.User, error)        { return nil, nil }
+func (m *memUsers) Update(_ context.Context, u users.User) (users.User, error)    { return u, nil }
+func (m *memUsers) SetMFA(_ context.Context, _ uuid.UUID, _ bool, _ string) error { return nil }
 func (m *memUsers) ConsumeMFACounter(_ context.Context, _ uuid.UUID, _ int64) (bool, error) {
 	return true, nil
 }
 func (m *memUsers) FindByEmail(_ context.Context, _ string) (users.User, error) { return m.u, nil }
 func (m *memUsers) TouchLastLogin(_ context.Context, _ uuid.UUID) error         { return nil }
-func (m *memUsers) InvalidateTokens(_ context.Context, _ uuid.UUID) error       { return nil }
 func (m *memUsers) AccessState(_ context.Context, _ uuid.UUID) (bool, *time.Time, error) {
 	return true, nil, nil
 }
-func (m *memUsers) Count(_ context.Context) (int64, error) { return 1, nil }
 
 type memSessions struct{}
 

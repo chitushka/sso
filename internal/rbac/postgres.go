@@ -63,10 +63,6 @@ func (r *PostgresRepository) CreateRole(ctx context.Context, role Role) (Role, e
 	return created, err
 }
 
-func (r *PostgresRepository) FindRoleByCode(ctx context.Context, code string) (Role, error) {
-	return scanRole(r.pool.QueryRow(ctx, `SELECT id,code,name,coalesce(description,''),created_at,updated_at FROM roles WHERE code=$1`, code))
-}
-
 func (r *PostgresRepository) FindRoleByID(ctx context.Context, id uuid.UUID) (Role, error) {
 	return scanRole(r.pool.QueryRow(ctx, `SELECT id,code,name,coalesce(description,''),created_at,updated_at FROM roles WHERE id=$1`, id))
 }

@@ -39,8 +39,7 @@ type Service struct {
 	issuer     string
 }
 
-func NewService(repo Repository, passwords PasswordHasher, audit audit.Repository) *Service {
-	pending, _ := repo.(PendingCreator)
+func NewService(repo Repository, pending PendingCreator, passwords PasswordHasher, audit audit.Repository) *Service {
 	return &Service{repo: repo, pending: pending, passwords: passwords, audit: audit}
 }
 func (s *Service) WithEmailActivation(mail ActivationMailer, issuer string) *Service {
@@ -107,7 +106,7 @@ func (s *Service) createLocal(ctx context.Context, in CreateUserInput, passwordH
 }
 
 func (s *Service) createPending(ctx context.Context, u User) (User, error) {
-	if s.pending == nil || s.mail == nil || s.issuer == "" {
+	if s.mail == nil || s.issuer == "" {
 		return User{}, errors.New("email activation is not configured")
 	}
 	raw, hash, err := newActivationToken()

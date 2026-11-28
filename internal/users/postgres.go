@@ -143,33 +143,12 @@ WHERE id=$1 RETURNING `+userCols, u.ID, u.Username, u.Email, u.Status, u.FirstNa
 	}
 	return out, nil
 }
-func (r *PostgresRepository) SetEmailVerified(ctx context.Context, id uuid.UUID, verified bool) error {
-	_, err := r.pool.Exec(ctx, `UPDATE users SET email_verified=$2,updated_at=now() WHERE id=$1`, id, verified)
-	return err
-}
 func (r *PostgresRepository) SetMFA(ctx context.Context, id uuid.UUID, enabled bool, secret string) error {
 	_, err := r.pool.Exec(ctx, `UPDATE users SET mfa_enabled=$2,mfa_secret=$3,updated_at=now() WHERE id=$1`, id, enabled, secret)
 	return err
 }
-func (r *PostgresRepository) SetPasswordHash(ctx context.Context, id uuid.UUID, hash string) error {
-	tag, err := r.pool.Exec(ctx, `UPDATE users SET password_hash=$2,updated_at=now() WHERE id=$1`, id, hash)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return storage.ErrNotFound
-	}
-	return nil
-}
 func (r *PostgresRepository) TouchLastLogin(ctx context.Context, id uuid.UUID) error {
 	_, err := r.pool.Exec(ctx, `UPDATE users SET last_login_at=now() WHERE id=$1`, id)
-	return err
-}
-
-// InvalidateTokens увеличивает версию полномочий; триггер отзывает учётные
-// данные и незавершённые входы в той же транзакции.
-func (r *PostgresRepository) InvalidateTokens(ctx context.Context, id uuid.UUID) error {
-	_, err := r.pool.Exec(ctx, `UPDATE users SET auth_version=auth_version+1,tokens_invalid_before=clock_timestamp(),updated_at=now() WHERE id=$1`, id)
 	return err
 }
 
@@ -192,9 +171,4 @@ func (r *PostgresRepository) AccessState(ctx context.Context, id uuid.UUID) (boo
 func (r *PostgresRepository) ConsumeMFACounter(ctx context.Context, id uuid.UUID, counter int64) (bool, error) {
 	tag, err := r.pool.Exec(ctx, `UPDATE users SET mfa_last_used_counter=$2 WHERE id=$1 AND mfa_last_used_counter < $2`, id, counter)
 	return err == nil && tag.RowsAffected() == 1, err
-}
-func (r *PostgresRepository) Count(ctx context.Context) (int64, error) {
-	var c int64
-	err := r.pool.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&c)
-	return c, err
 }

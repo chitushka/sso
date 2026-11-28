@@ -10,14 +10,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type AtomicRepository interface {
-	CreateFirstAdmin(ctx context.Context, username, email, passwordHash string) (users.User, error)
-}
-
 type PostgresRepository struct{ pool *pgxpool.Pool }
 
 func NewPostgresRepository(pool *pgxpool.Pool) *PostgresRepository {
 	return &PostgresRepository{pool: pool}
+}
+
+func (r *PostgresRepository) Count(ctx context.Context) (int64, error) {
+	var count int64
+	err := r.pool.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&count)
+	return count, err
 }
 
 func (r *PostgresRepository) CreateFirstAdmin(ctx context.Context, username, email, passwordHash string) (users.User, error) {
