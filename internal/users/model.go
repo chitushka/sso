@@ -64,7 +64,9 @@ type User struct {
 	LDAPDN             *string    `json:"ldap_dn,omitempty"`
 	// TokensInvalidBefore invalidates every access token issued at or before it.
 	TokensInvalidBefore *time.Time `json:"-"`
-	CreatedAt           time.Time  `json:"created_at"`
-	UpdatedAt           time.Time  `json:"updated_at"`
-	LastLoginAt         *time.Time `json:"last_login_at,omitempty"`
+	// AuthVersion связывает незавершённый вход с текущими учётными данными.
+	AuthVersion int64      `json:"-"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
 }

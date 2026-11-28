@@ -184,24 +184,26 @@ func (f fakeMFAVerifier) VerifyCode(_ context.Context, _ users.User, code string
 	return code == f.valid, nil
 }
 
-type fakeMFATokens struct{}
+type memMFALogins struct{ pending map[string]MFALogin }
 
-func (fakeMFATokens) IssueMFAToken(_ context.Context, u users.User) (string, error) {
-	return "mfa:" + u.ID.String(), nil
+func newMemMFALogins() *memMFALogins { return &memMFALogins{pending: map[string]MFALogin{}} }
+func (r *memMFALogins) CreateMFALogin(_ context.Context, pending MFALogin) error {
+	r.pending[pending.TokenHash] = pending
+	return nil
 }
-func (fakeMFATokens) VerifyMFAToken(_ context.Context, token string) (string, error) {
-	const prefix = "mfa:"
-	if len(token) <= len(prefix) || token[:len(prefix)] != prefix {
-		return "", errors.New("invalid mfa token")
+func (r *memMFALogins) FindMFALogin(_ context.Context, hash string) (MFALogin, error) {
+	p, ok := r.pending[hash]
+	if !ok {
+		return MFALogin{}, storage.ErrNotFound
 	}
-	return token[len(prefix):], nil
+	return p, nil
 }
 
 func TestMFALoginFlow(t *testing.T) {
 	hash := "hash:correct-password"
 	u := users.User{ID: uuid.New(), Username: "alice", Status: users.StatusActive, Source: users.SourceLocal, PasswordHash: &hash, MFAEnabled: true}
 	issuer := memTokens{}
-	mfaTokens := fakeMFATokens{}
+	mfaTokens := newMemMFALogins()
 	svc := NewService(&memUsers{u: u}, memSessions{}, &memAudit{}, memHasher{}, issuer, time.Hour).
 		WithLockout(newMemAttempts()).
 		WithMFA(fakeMFAVerifier{valid: "123456"}, mfaTokens)
@@ -216,8 +218,8 @@ func TestMFALoginFlow(t *testing.T) {
 	if res.SessionToken != "" || res.AccessToken != "" {
 		t.Fatal("no session may be issued before the second factor")
 	}
-	if subject, err := mfaTokens.VerifyMFAToken(context.Background(), res.MFAToken); err != nil || subject != u.ID.String() {
-		t.Fatalf("mfa token must identify the pending user, got %q err %v", subject, err)
+	if pending, err := mfaTokens.FindMFALogin(context.Background(), HashSessionToken(res.MFAToken)); err != nil || pending.UserID != u.ID {
+		t.Fatalf("контекст MFA не связан с пользователем: %v", err)
 	}
 	// Wrong code fails.
 	if _, err := svc.CompleteMFALogin(context.Background(), res.MFAToken, "000000", LoginInput{IP: "1.2.3.4"}); !errors.Is(err, ErrInvalidMFACode) {
@@ -246,5 +248,13 @@ func TestLockDurationGrowsAndCaps(t *testing.T) {
 	}
 	if d := lockDuration(maxAttempts + 100); d != maxLock {
 		t.Fatalf("lock must cap at %v, got %v", maxLock, d)
+	}
+}
+
+func TestMFALoginRequiresPendingRepository(t *testing.T) {
+	svc := newLockoutService(newMemAttempts(), &memAudit{})
+	svc.users.(*memUsers).u.MFAEnabled = true
+	if result, err := svc.Login(context.Background(), LoginInput{Username: "alice", Password: "correct-password"}); err == nil || result.SessionToken != "" || result.AccessToken != "" {
+		t.Fatal("вход выдал полномочия без обязательной конфигурации MFA")
 	}
 }

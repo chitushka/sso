@@ -112,7 +112,6 @@ func RegisterRoutes(r chi.Router, svc *Service, userRepo users.Repository, sessi
 			}
 			// Выход на всех устройствах также отзывает уже выданные access-токены
 			// и очищает кэш, чтобы ограничение применилось немедленно.
-			_ = userRepo.InvalidateTokens(r.Context(), userID)
 			if inv, ok := revocations.(TokenCacheInvalidator); ok {
 				inv.Invalidate(userID)
 			}

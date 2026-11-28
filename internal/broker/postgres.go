@@ -26,14 +26,14 @@ func NewPostgresRepository(pool *pgxpool.Pool, encryptor secrets.Encryptor) *Pos
 }
 
 const providerCols = "id,code,name,type,client_id,client_secret,authorize_url,token_url,userinfo_url,scopes,enabled,created_at,updated_at"
-const brokerUserCols = "id,username,email,password_hash,status,source,first_name,last_name,attributes,email_verified,mfa_enabled,mfa_secret,mfa_last_used_counter,ldap_provider_id,ldap_dn,tokens_invalid_before,created_at,updated_at,last_login_at"
+const brokerUserCols = "id,username,email,password_hash,status,source,first_name,last_name,attributes,email_verified,mfa_enabled,mfa_secret,mfa_last_used_counter,ldap_provider_id,ldap_dn,tokens_invalid_before,created_at,updated_at,last_login_at,auth_version"
 
 func scanResolvedUser(row pgx.Row) (users.User, error) {
 	var u users.User
 	err := row.Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Status, &u.Source,
 		&u.FirstName, &u.LastName, &u.Attributes, &u.EmailVerified, &u.MFAEnabled,
 		&u.MFASecret, &u.MFALastUsedCounter, &u.LDAPProviderID, &u.LDAPDN,
-		&u.TokensInvalidBefore, &u.CreatedAt, &u.UpdatedAt, &u.LastLoginAt)
+		&u.TokensInvalidBefore, &u.CreatedAt, &u.UpdatedAt, &u.LastLoginAt, &u.AuthVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, storage.ErrNotFound
 	}

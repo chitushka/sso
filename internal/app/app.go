@@ -78,7 +78,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 	recoveryRepo := account.NewPostgresRecoveryCodeRepository(pool)
 	accountSvc := account.NewService(userRepo, tokenRepo, recoveryRepo, passwords, encryptor, mail, auditRepo, cfg.OIDC.Issuer)
 	authSvc := auth.NewService(userRepo, sessionRepo, auditRepo, passwords, tokens, cfg.Token.SessionTTL).
-		WithLDAP(ldapAuth).WithLockout(loginAttempts).WithMFA(accountSvc, tokens).
+		WithLDAP(ldapAuth).WithLockout(loginAttempts).WithMFA(accountSvc, sessionRepo).
 		WithLoginLimiters(
 			middleware.NewPostgresTokenBucketLimiter(pool, auth.PasswordLoginRate, auth.PasswordLoginBurst),
 			middleware.NewPostgresTokenBucketLimiter(pool, auth.MFALoginRate, auth.MFALoginBurst))

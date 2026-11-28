@@ -16,7 +16,6 @@ const (
 	TokenTypeAdminAccess       = "admin_access"
 	TokenTypeOAuthAccess       = "oauth_access"
 	TokenTypeClientCredentials = "client_credentials"
-	TokenTypeMFA               = "mfa"
 )
 
 type Claims struct {

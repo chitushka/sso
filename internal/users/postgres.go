@@ -19,7 +19,7 @@ func NewPostgresRepository(pool *pgxpool.Pool) *PostgresRepository {
 }
 func scanUser(row pgx.Row) (User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Status, &u.Source, &u.FirstName, &u.LastName, &u.Attributes, &u.EmailVerified, &u.MFAEnabled, &u.MFASecret, &u.MFALastUsedCounter, &u.LDAPProviderID, &u.LDAPDN, &u.TokensInvalidBefore, &u.CreatedAt, &u.UpdatedAt, &u.LastLoginAt)
+	err := row.Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Status, &u.Source, &u.FirstName, &u.LastName, &u.Attributes, &u.EmailVerified, &u.MFAEnabled, &u.MFASecret, &u.MFALastUsedCounter, &u.LDAPProviderID, &u.LDAPDN, &u.TokensInvalidBefore, &u.CreatedAt, &u.UpdatedAt, &u.LastLoginAt, &u.AuthVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, storage.ErrNotFound
 	}
@@ -29,7 +29,7 @@ func scanUser(row pgx.Row) (User, error) {
 	return u, err
 }
 
-const userCols = "id,username,email,password_hash,status,source,first_name,last_name,attributes,email_verified,mfa_enabled,mfa_secret,mfa_last_used_counter,ldap_provider_id,ldap_dn,tokens_invalid_before,created_at,updated_at,last_login_at"
+const userCols = "id,username,email,password_hash,status,source,first_name,last_name,attributes,email_verified,mfa_enabled,mfa_secret,mfa_last_used_counter,ldap_provider_id,ldap_dn,tokens_invalid_before,created_at,updated_at,last_login_at,auth_version"
 
 func (r *PostgresRepository) Create(ctx context.Context, u User) (User, error) {
 	if u.Attributes == nil {
@@ -138,17 +138,6 @@ WHERE id=$1 RETURNING `+userCols, u.ID, u.Username, u.Email, u.Status, u.FirstNa
 	if err != nil {
 		return User{}, err
 	}
-	if u.Status != StatusActive {
-		if _, err := tx.Exec(ctx, `UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`, u.ID); err != nil {
-			return User{}, err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`, u.ID); err != nil {
-			return User{}, err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE oauth_authorization_codes SET used_at=now() WHERE user_id=$1 AND used_at IS NULL`, u.ID); err != nil {
-			return User{}, err
-		}
-	}
 	if err := tx.Commit(ctx); err != nil {
 		return User{}, err
 	}
@@ -177,11 +166,10 @@ func (r *PostgresRepository) TouchLastLogin(ctx context.Context, id uuid.UUID) e
 	return err
 }
 
-// InvalidateTokens revokes every access token already issued to the user by
-// advancing tokens_invalid_before to now(). Admin authentication and OAuth
-// introspection both reject older user tokens.
+// InvalidateTokens увеличивает версию полномочий; триггер отзывает учётные
+// данные и незавершённые входы в той же транзакции.
 func (r *PostgresRepository) InvalidateTokens(ctx context.Context, id uuid.UUID) error {
-	_, err := r.pool.Exec(ctx, `UPDATE users SET tokens_invalid_before=now(),updated_at=now() WHERE id=$1`, id)
+	_, err := r.pool.Exec(ctx, `UPDATE users SET auth_version=auth_version+1,tokens_invalid_before=clock_timestamp(),updated_at=now() WHERE id=$1`, id)
 	return err
 }
 

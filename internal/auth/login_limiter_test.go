@@ -71,7 +71,7 @@ func TestPasswordBudgetDoesNotResetOrConsumeMFA(t *testing.T) {
 	u.MFAEnabled = true
 	passwordBudget, mfaBudget := newLoginBudget(1), newLoginBudget(2)
 	svc := NewService(&memUsers{u: u}, memSessions{}, &memAudit{}, memHasher{}, memTokens{}, time.Hour).
-		WithMFA(fakeMFAVerifier{valid: "123456"}, fakeMFATokens{}).
+		WithMFA(fakeMFAVerifier{valid: "123456"}, newMemMFALogins()).
 		WithLoginLimiters(passwordBudget, mfaBudget)
 	pending, err := svc.Login(context.Background(), LoginInput{Username: "ALICE", Password: "correct-password"})
 	if err != nil || !pending.MFARequired {

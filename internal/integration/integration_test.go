@@ -48,9 +48,10 @@ import (
 )
 
 var (
-	server          *httptest.Server
-	client          *http.Client
-	testDatabaseURL string
+	server            *httptest.Server
+	client            *http.Client
+	testDatabaseURL   string
+	testEncryptionKey = "integration-test-enc-key-32chars-ok!"
 )
 
 type captureMailer struct {
@@ -85,7 +86,7 @@ func TestMain(m *testing.M) {
 	cfg := config.Config{
 		Env:      "test",
 		Database: config.DatabaseConfig{URL: dbURL, MigrateOnStart: true},
-		Security: config.SecurityConfig{EncryptionKey: "integration-test-enc-key-32chars-ok!"},
+		Security: config.SecurityConfig{EncryptionKey: testEncryptionKey},
 		Token:    config.TokenConfig{AccessTTL: 15 * time.Minute, SessionTTL: time.Hour, RefreshTTL: time.Hour},
 		CORS:     config.CORSConfig{AllowedOrigins: []string{"http://localhost"}},
 		OIDC:     config.OIDCConfig{Issuer: "http://localhost:8080"},
@@ -454,6 +455,13 @@ func pendingActivationEndToEnd(t *testing.T) {
 	}
 	if err := accountSvc.VerifyEmail(ctx, token); err != nil {
 		t.Fatal(err)
+	}
+	activated, err := userRepo.FindByID(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if activated.TokensInvalidBefore != nil {
+		t.Fatal("активация установила лишний порог отзыва свежих токенов")
 	}
 	if resp := doJSON(t, http.MethodPost, "/api/v1/auth/login", "", map[string]string{"username": "pending-e2e", "password": "PendingPassword1!"}, nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("вход после активации: %d", resp.StatusCode)
@@ -1192,6 +1200,8 @@ func TestEndToEnd(t *testing.T) {
 	if err := secrets.RotateDatabaseKey(context.Background(), pool, oldEncryptor, newEncryptor); err != nil {
 		t.Fatal(err)
 	}
+	// Последующие сценарии используют актуальный ключ после офлайн-ротации.
+	testEncryptionKey = "integration-test-new-enc-key-32chars!"
 	if err := secrets.EnsureDatabaseKey(context.Background(), pool, oldEncryptor); err == nil {
 		t.Fatal("old encryption key still passed database verification")
 	}

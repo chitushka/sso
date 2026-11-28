@@ -58,11 +58,8 @@ func replacePasswordAndRevoke(ctx context.Context, tx pgx.Tx, userID uuid.UUID, 
 	if tag.RowsAffected() != 1 {
 		return storage.ErrConflict
 	}
-	if _, err = tx.Exec(ctx, `UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`, userID); err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`, userID)
-	return err
+	// Триггер пользователя атомарно отзывает сессии, OAuth и контексты MFA.
+	return nil
 }
 
 func (r *PostgresTokenRepository) RotateEmailVerification(ctx context.Context, userID uuid.UUID, tokenHash string, expiresAt, notBefore time.Time) error {

@@ -136,7 +136,6 @@ func (s *Service) StartRotation(ctx context.Context, logger *slog.Logger) {
 }
 
 func (s *Service) adminAudience() string { return s.issuer + "/api/v1" }
-func (s *Service) mfaAudience() string   { return s.issuer + "/api/v1/auth/mfa" }
 
 func (s *Service) Issue(ctx context.Context, u users.User) (string, time.Time, error) {
 	return s.issueAccessToken(ctx, u, s.adminAudience(), "", "", auth.TokenTypeAdminAccess, s.accessTTL, "at+jwt")
@@ -148,11 +147,6 @@ func (s *Service) IssueOAuthAccessToken(ctx context.Context, u users.User, clien
 
 func (s *Service) IssueClientCredentialsToken(ctx context.Context, u users.User, clientID, scope string) (string, time.Time, error) {
 	return s.issueAccessToken(ctx, u, clientID, clientID, scope, auth.TokenTypeClientCredentials, s.accessTTL, "at+jwt")
-}
-
-func (s *Service) IssueMFAToken(ctx context.Context, u users.User) (string, error) {
-	raw, _, err := s.issueAccessToken(ctx, u, s.mfaAudience(), "", "", auth.TokenTypeMFA, 5*time.Minute, "mfa+jwt")
-	return raw, err
 }
 
 func (s *Service) issueAccessToken(ctx context.Context, u users.User, audience, clientID, scope, tokenType string, ttl time.Duration, headerType string) (string, time.Time, error) {
@@ -199,14 +193,6 @@ func (s *Service) VerifyAdminAccessToken(ctx context.Context, raw string) (*auth
 
 func (s *Service) VerifyOAuthAccessToken(ctx context.Context, raw, audience string) (*auth.Claims, error) {
 	return s.verifyAccessToken(ctx, raw, audience, "at+jwt", auth.TokenTypeOAuthAccess, auth.TokenTypeClientCredentials)
-}
-
-func (s *Service) VerifyMFAToken(ctx context.Context, raw string) (string, error) {
-	claims, err := s.verifyAccessToken(ctx, raw, s.mfaAudience(), "mfa+jwt", auth.TokenTypeMFA)
-	if err != nil {
-		return "", err
-	}
-	return claims.UserID, nil
 }
 
 func (s *Service) verifyAccessToken(ctx context.Context, raw, audience, headerType string, allowedTypes ...string) (*auth.Claims, error) {

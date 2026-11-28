@@ -411,6 +411,9 @@ func (s *Service) codeGrant(ctx context.Context, in TokenInput) (TokenResult, er
 	}
 	code, err := s.repo.ConsumeCode(ctx, hashCode(in.Code))
 	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return TokenResult{}, ErrInvalidGrant
+		}
 		return TokenResult{}, err
 	}
 	if time.Now().After(code.ExpiresAt) {

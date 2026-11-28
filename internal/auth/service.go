@@ -9,23 +9,17 @@ import (
 	"github.com/chitushka/sso/internal/audit"
 	"github.com/chitushka/sso/internal/storage"
 	"github.com/chitushka/sso/internal/users"
-	"github.com/google/uuid"
 )
 
 type LDAPAuthenticator interface {
 	Authenticate(ctx context.Context, username, password string) (users.User, error)
 }
 
-// MFAVerifier checks a TOTP or recovery code (implemented by account.Service).
+// MFAVerifier проверяет TOTP или код восстановления.
 type MFAVerifier interface {
 	VerifyCode(ctx context.Context, u users.User, code string) (bool, error)
 }
 
-// MFATokenIssuer bridges the two steps of a two-factor login.
-type MFATokenIssuer interface {
-	IssueMFAToken(ctx context.Context, u users.User) (string, error)
-	VerifyMFAToken(ctx context.Context, token string) (string, error)
-}
 type Service struct {
 	users           users.Repository
 	sessions        SessionRepository
@@ -36,7 +30,7 @@ type Service struct {
 	ldap            LDAPAuthenticator
 	attempts        LoginAttemptRepository
 	mfa             MFAVerifier
-	mfaTokens       MFATokenIssuer
+	pending         MFALoginRepository
 	passwordLimiter LoginLimiter
 	mfaLimiter      LoginLimiter
 	passwordLimited atomic.Uint64
@@ -54,9 +48,9 @@ func (s *Service) WithLoginLimiters(password, mfa LoginLimiter) *Service {
 	s.mfaLimiter = mfa
 	return s
 }
-func (s *Service) WithMFA(v MFAVerifier, t MFATokenIssuer) *Service {
+func (s *Service) WithMFA(v MFAVerifier, pending MFALoginRepository) *Service {
 	s.mfa = v
-	s.mfaTokens = t
+	s.pending = pending
 	return s
 }
 
@@ -110,6 +104,10 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (LoginResult, error)
 	if s.ldap != nil {
 		lu, lerr := s.ldap.Authenticate(ctx, in.Username, in.Password)
 		if lerr == nil {
+			// Для известной LDAP-записи сохраняем версию до сетевой проверки.
+			if err == nil && u.ID == lu.ID {
+				lu.AuthVersion = u.AuthVersion
+			}
 			return s.finishLogin(ctx, lu, in)
 		}
 	}
@@ -149,32 +147,37 @@ func (s *Service) registerFailure(ctx context.Context, in LoginInput) error {
 	return ErrInvalidCredentials
 }
 func (s *Service) finishLogin(ctx context.Context, u users.User, in LoginInput) (LoginResult, error) {
-	if u.MFAEnabled && s.mfaTokens != nil {
-		t, err := s.mfaTokens.IssueMFAToken(ctx, u)
+	if u.MFAEnabled {
+		if s.pending == nil || s.mfa == nil {
+			return LoginResult{}, errors.New("mfa is not configured")
+		}
+		t, hash, err := NewSessionToken()
 		if err != nil {
+			return LoginResult{}, err
+		}
+		if err := s.pending.CreateMFALogin(ctx, MFALogin{TokenHash: hash, UserID: u.ID, AuthVersion: u.AuthVersion}); err != nil {
+			if errors.Is(err, storage.ErrNotFound) {
+				return LoginResult{}, ErrInvalidCredentials
+			}
 			return LoginResult{}, err
 		}
 		return LoginResult{MFARequired: true, MFAToken: t}, nil
 	}
-	return s.establishSession(ctx, u, in)
+	return s.establishSession(ctx, u, in, "")
 }
 
-// CompleteMFALogin exchanges a pending mfa_token plus a valid TOTP/recovery
-// code for a real session. Wrong codes count toward the brute-force lockout.
+// CompleteMFALogin завершает одноразовый контекст первым действующим вторым
+// фактором. Неверные коды учитываются защитой от перебора.
 func (s *Service) CompleteMFALogin(ctx context.Context, mfaToken, code string, in LoginInput) (LoginResult, error) {
-	if s.mfaTokens == nil || s.mfa == nil {
+	if s.pending == nil || s.mfa == nil {
 		return LoginResult{}, errors.New("mfa is not configured")
 	}
-	userIDStr, err := s.mfaTokens.VerifyMFAToken(ctx, mfaToken)
+	pending, err := s.pending.FindMFALogin(ctx, HashSessionToken(mfaToken))
 	if err != nil {
 		return LoginResult{}, ErrInvalidCredentials
 	}
-	userID, err := uuid.Parse(userIDStr)
-	if err != nil {
-		return LoginResult{}, ErrInvalidCredentials
-	}
-	u, err := s.users.FindByID(ctx, userID)
-	if err != nil || !u.MFAEnabled || u.Status != users.StatusActive {
+	u, err := s.users.FindByID(ctx, pending.UserID)
+	if err != nil || !u.MFAEnabled || u.Status != users.StatusActive || u.AuthVersion != pending.AuthVersion {
 		return LoginResult{}, ErrInvalidCredentials
 	}
 	in.Username = users.NormalizeUsername(u.Username)
@@ -189,7 +192,7 @@ func (s *Service) CompleteMFALogin(ctx context.Context, mfaToken, code string, i
 		_ = s.registerFailure(ctx, in)
 		return LoginResult{}, ErrInvalidMFACode
 	}
-	return s.establishSession(ctx, u, in)
+	return s.establishSession(ctx, u, in, pending.TokenHash)
 }
 
 // EstablishFederatedSession creates a session for a user authenticated by an
@@ -199,10 +202,10 @@ func (s *Service) EstablishFederatedSession(ctx context.Context, u users.User, i
 	if u.Status != users.StatusActive {
 		return LoginResult{}, ErrUserBlocked
 	}
-	return s.establishSession(ctx, u, in)
+	return s.establishSession(ctx, u, in, "")
 }
 
-func (s *Service) establishSession(ctx context.Context, u users.User, in LoginInput) (LoginResult, error) {
+func (s *Service) establishSession(ctx context.Context, u users.User, in LoginInput, mfaLoginHash string) (LoginResult, error) {
 	access, accessExp, err := s.tokens.Issue(ctx, u)
 	if err != nil {
 		return LoginResult{}, err
@@ -212,9 +215,9 @@ func (s *Service) establishSession(ctx context.Context, u users.User, in LoginIn
 		return LoginResult{}, err
 	}
 	exp := time.Now().Add(s.sessionTTL)
-	if _, err = s.sessions.Create(ctx, Session{UserID: u.ID, TokenHash: hash, IP: in.IP, UserAgent: in.UserAgent, ExpiresAt: exp}); err != nil {
+	if _, err = s.sessions.Create(ctx, Session{UserID: u.ID, TokenHash: hash, IP: in.IP, UserAgent: in.UserAgent, ExpiresAt: exp, AuthVersion: u.AuthVersion, MFALoginHash: mfaLoginHash}); err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
-			return LoginResult{}, ErrUserBlocked
+			return LoginResult{}, ErrInvalidCredentials
 		}
 		return LoginResult{}, err
 	}

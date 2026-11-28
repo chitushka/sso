@@ -20,15 +20,29 @@ func (r *PostgresSessionRepository) Create(ctx context.Context, s Session) (Sess
 		return s, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	var active bool
-	if err := tx.QueryRow(ctx, `SELECT status='active' FROM users WHERE id=$1 FOR UPDATE`, s.UserID).Scan(&active); err != nil {
+	var active, mfaEnabled bool
+	var version int64
+	if err := tx.QueryRow(ctx, `SELECT status='active',auth_version,mfa_enabled FROM users WHERE id=$1 FOR UPDATE`, s.UserID).Scan(&active, &version, &mfaEnabled); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return s, storage.ErrNotFound
 		}
 		return s, err
 	}
-	if !active {
+	if !active || version != s.AuthVersion {
 		return s, storage.ErrNotFound
+	}
+	if s.MFALoginHash != "" {
+		if !mfaEnabled {
+			return s, storage.ErrNotFound
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM mfa_login_challenges
+			WHERE token_hash=$1 AND user_id=$2 AND auth_version=$3 AND expires_at>clock_timestamp()`, s.MFALoginHash, s.UserID, s.AuthVersion)
+		if err != nil {
+			return s, err
+		}
+		if tag.RowsAffected() != 1 {
+			return s, storage.ErrNotFound
+		}
 	}
 	row := tx.QueryRow(ctx, `INSERT INTO sessions(user_id,token_hash,ip,user_agent,expires_at) VALUES($1,$2,$3,$4,$5) RETURNING id,user_id,token_hash,ip,user_agent,expires_at,revoked_at`, s.UserID, s.TokenHash, s.IP, s.UserAgent, s.ExpiresAt)
 	if err := row.Scan(&s.ID, &s.UserID, &s.TokenHash, &s.IP, &s.UserAgent, &s.ExpiresAt, &s.RevokedAt); err != nil {
@@ -52,7 +66,12 @@ func (r *PostgresSessionRepository) RevokeByTokenHash(ctx context.Context, hash 
 	return err
 }
 func (r *PostgresSessionRepository) RevokeAllByUser(ctx context.Context, userID uuid.UUID) error {
-	_, err := r.pool.Exec(ctx, `UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`, userID)
+	// Триггер отзывает все полномочия и контексты входа в той же транзакции.
+	tag, err := r.pool.Exec(ctx, `UPDATE users SET auth_version=auth_version+1,
+		tokens_invalid_before=clock_timestamp(),updated_at=now() WHERE id=$1`, userID)
+	if err == nil && tag.RowsAffected() != 1 {
+		return storage.ErrNotFound
+	}
 	return err
 }
 func (r *PostgresSessionRepository) ListByUser(ctx context.Context, userID uuid.UUID) ([]Session, error) {

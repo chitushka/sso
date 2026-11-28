@@ -20,6 +20,7 @@ func startCleanup(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) 
 		`DELETE FROM rate_limit_buckets WHERE expires_at < now()`,
 		`DELETE FROM broker_login_states WHERE expires_at < now()`,
 		`DELETE FROM oauth_authorization_requests WHERE expires_at < now()`,
+		`DELETE FROM mfa_login_challenges WHERE expires_at < now()`,
 	}
 	run := func() {
 		for _, q := range statements {

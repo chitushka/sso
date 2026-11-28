@@ -217,13 +217,6 @@ func (v *rejectedMFA) VerifyCode(context.Context, users.User, string) (bool, err
 	return false, nil
 }
 
-type testMFAToken struct{ userID string }
-
-func (v testMFAToken) IssueMFAToken(context.Context, users.User) (string, error) {
-	return v.userID, nil
-}
-func (v testMFAToken) VerifyMFAToken(context.Context, string) (string, error) { return v.userID, nil }
-
 func TestMFALimiterAcrossInstances(t *testing.T) {
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, testDatabaseURL)
@@ -241,9 +234,17 @@ func TestMFALimiterAcrossInstances(t *testing.T) {
 		t.Fatal(err)
 	}
 	verifier := &rejectedMFA{}
+	u, err = repo.FindByID(ctx, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := auth.NewPostgresSessionRepository(pool)
+	if err := pending.CreateMFALogin(ctx, auth.MFALogin{UserID: u.ID, AuthVersion: u.AuthVersion, TokenHash: auth.HashSessionToken("pending-token")}); err != nil {
+		t.Fatal(err)
+	}
 	services := []*auth.Service{
-		loginLimiterService(pool).WithMFA(verifier, testMFAToken{u.ID.String()}),
-		loginLimiterService(pool).WithMFA(verifier, testMFAToken{u.ID.String()}),
+		loginLimiterService(pool).WithMFA(verifier, pending),
+		loginLimiterService(pool).WithMFA(verifier, pending),
 	}
 	var wg sync.WaitGroup
 	for i := 0; i < 12; i++ {

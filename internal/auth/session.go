@@ -19,10 +19,12 @@ type Session struct {
 	ExpiresAt time.Time  `json:"expires_at"`
 	RevokedAt *time.Time `json:"revoked_at,omitempty"`
 	CreatedAt time.Time  `json:"created_at"`
+	// Ожидаемая версия и контекст проверяются при атомарной выдаче сессии.
+	AuthVersion  int64  `json:"-"`
+	MFALoginHash string `json:"-"`
 }
 
-// SessionBrowser powers the self-service "my sessions" API; separate from
-// SessionRepository so existing fakes keep compiling.
+// SessionBrowser обслуживает самостоятельное управление сеансами пользователя.
 type SessionBrowser interface {
 	ListByUser(ctx context.Context, userID uuid.UUID) ([]Session, error)
 	RevokeByID(ctx context.Context, userID, sessionID uuid.UUID) error
