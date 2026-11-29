@@ -29,7 +29,7 @@ type Filter struct {
 	Offset      int
 }
 
-// Reader is separate from Repository so write-only fakes keep compiling.
+// Reader описывает отдельный потребительский порт чтения журнала.
 type Reader interface {
 	List(ctx context.Context, f Filter) ([]Event, error)
 }

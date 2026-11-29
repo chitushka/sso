@@ -62,7 +62,7 @@ func (f *oauthFixture) newOAuthService(repo oauth.Repository, issuer auth.JWTIss
 func (f *oauthFixture) codeInput(t *testing.T) oauth.TokenInput {
 	t.Helper()
 	digest := sha256.Sum256([]byte(grantVerifier))
-	code, err := f.service.Authorize(context.Background(), oauth.AuthorizeInput{ResponseType: "code", ClientID: f.client.ClientID, RedirectURI: grantRedirectURI,
+	code, err := f.service.StartAuthorization(context.Background(), oauth.AuthorizeInput{ResponseType: "code", ClientID: f.client.ClientID, RedirectURI: grantRedirectURI,
 		Scope: "openid profile", SessionToken: f.session, CodeChallenge: base64.RawURLEncoding.EncodeToString(digest[:]), CodeChallengeMethod: "S256"})
 	if err != nil {
 		t.Fatal(err)
@@ -393,7 +393,7 @@ func TestOAuthAuthorizationRechecksSession(t *testing.T) {
 			svc := f.newOAuthService(codeCreationGate{f.repo, reached, release}, f.issuer)
 			result := make(chan error, 1)
 			go func() {
-				out, err := svc.Authorize(context.Background(), oauth.AuthorizeInput{ResponseType: "code", ClientID: f.client.ClientID,
+				out, err := svc.StartAuthorization(context.Background(), oauth.AuthorizeInput{ResponseType: "code", ClientID: f.client.ClientID,
 					RedirectURI: grantRedirectURI, Scope: "openid", SessionToken: f.session, CodeChallenge: "challenge", CodeChallengeMethod: "S256"})
 				if out.Code != "" {
 					err = errors.New("код выдан по отозванной сессии")
@@ -497,8 +497,8 @@ func TestOAuthFailedExchangeDoesNotSpendGrant(t *testing.T) {
 func TestOAuthGrantsRequireAuthVersion(t *testing.T) {
 	f := newOAuthFixture(t, false)
 	for _, query := range []string{
-		`INSERT INTO oauth_authorization_codes(code_hash,user_id,client_id,redirect_uri,scope,expires_at) VALUES($1,$2,$3,'https://grant.example/callback','openid',now()+interval '1 hour')`,
-		`INSERT INTO refresh_tokens(token_hash,user_id,client_id,family_id,expires_at) VALUES($1,$2,$3,gen_random_uuid(),now()+interval '1 hour')`,
+		`INSERT INTO oauth_authorization_codes(code_hash,user_id,client_id,redirect_uri,scope,expires_at,auth_time) VALUES($1,$2,$3,'https://grant.example/callback','openid',now()+interval '1 hour',clock_timestamp())`,
+		`INSERT INTO refresh_tokens(token_hash,user_id,client_id,family_id,expires_at,auth_time) VALUES($1,$2,$3,gen_random_uuid(),now()+interval '1 hour',clock_timestamp())`,
 	} {
 		_, err := f.pool.Exec(context.Background(), query, auth.HashSessionToken(uuid.NewString()), f.user.ID, f.client.ClientID)
 		var pe *pgconn.PgError

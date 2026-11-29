@@ -51,9 +51,6 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 		return nil, fmt.Errorf("verify database schema: %w", err)
 	}
 	userRepo := users.NewPostgresRepository(pool)
-	// Кэш с коротким TTL уменьшает число проверок отзыва в БД для BearerAuth.
-	// Блокировка и выход на всех устройствах явно сбрасывают его для немедленного эффекта.
-	accessCache := auth.NewCachedTokenChecker(userRepo, auth.AccessCacheTTL)
 	sessionRepo := auth.NewPostgresSessionRepository(pool)
 	auditRepo := audit.NewPostgresRepository(pool)
 	rbacRepo := rbac.NewPostgresRepository(pool)
@@ -75,21 +72,22 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 	ldapClient := ldap.NewClient().WithTLSRequired(cfg.IsProduction())
 	ldapSvc := ldap.NewService(ldapRepo, ldapClient, auditRepo).WithTLSRequired(cfg.IsProduction())
 	ldapAuth := ldap.NewAuthenticator(ldapRepo, ldapClient, userRepo, auditRepo, rbacRepo)
-	loginAttempts := auth.NewPostgresLoginAttemptRepository(pool)
 	mail := mailer.New(mailer.Config{Host: cfg.SMTP.Host, Port: cfg.SMTP.Port, Username: cfg.SMTP.Username, Password: cfg.SMTP.Password, From: cfg.SMTP.From, StartTLS: cfg.SMTP.StartTLS}, logger)
 	tokenRepo := account.NewPostgresTokenRepository(pool)
 	recoveryRepo := account.NewPostgresRecoveryCodeRepository(pool)
 	accountSvc := account.NewService(userRepo, tokenRepo, recoveryRepo, passwords, encryptor, mail, auditRepo, cfg.OIDC.Issuer,
 		middleware.NewPostgresTokenBucketLimiter(pool, account.MFASettingsRate, account.MFASettingsBurst))
-	authSvc := auth.NewService(userRepo, sessionRepo, auditRepo, passwords, tokens, cfg.Token.SessionTTL).
-		WithLDAP(ldapAuth).WithLockout(loginAttempts).WithMFA(accountSvc, sessionRepo).
-		WithLoginLimiters(
-			middleware.NewPostgresTokenBucketLimiter(pool, auth.PasswordLoginRate, auth.PasswordLoginBurst),
-			middleware.NewPostgresTokenBucketLimiter(pool, auth.MFALoginRate, auth.MFALoginBurst))
-	userSvc := users.NewService(userRepo, userRepo, passwords, auditRepo).WithTokenCache(accessCache).WithEmailActivation(mail, cfg.OIDC.Issuer)
+	authSvc, err := auth.NewService(userRepo, sessionRepo, auditRepo, passwords, cfg.Token.SessionTTL, auth.LoginSecurity{MFA: accountSvc, Pending: sessionRepo,
+		PasswordLimiter: middleware.NewPostgresTokenBucketLimiter(pool, auth.PasswordLoginRate, auth.PasswordLoginBurst),
+		MFALimiter:      middleware.NewPostgresTokenBucketLimiter(pool, auth.MFALoginRate, auth.MFALoginBurst)})
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	authSvc.WithLDAP(ldapAuth)
+	userSvc := users.NewService(userRepo, userRepo, passwords, auditRepo).WithEmailActivation(mail, cfg.OIDC.Issuer)
 	oauthRepo := oauth.NewPostgresRepository(pool, passwords)
 	oauthSvc := oauth.NewService(oauthRepo, userRepo, sessionRepo, tokens, auditRepo, passwords).WithTokenVerifier(tokens).WithRefreshTTL(cfg.Token.RefreshTTL)
-	accountSvc.WithTokenCache(accessCache)
 	oauthSvc.WithIDTokenIssuer(oidcSvc).WithIDTokenVerifier(oidcSvc).WithBackchannel(oidcSvc)
 	localRateLimiter := middleware.NewTokenBucketLimiter(30, 10)
 	sharedRateLimiter := middleware.NewPostgresTokenBucketLimiter(pool, 30, 10)
@@ -97,6 +95,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP(cfg.HTTPSecurity.TrustedProxies))
+	r.Use(middleware.AuditContext)
 	r.Use(metrics.Handler)
 	r.Use(middleware.Recoverer(logger))
 	r.Use(middleware.SecurityHeaders)
@@ -117,20 +116,20 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 	require := func(resource, action string) func(http.Handler) http.Handler {
 		return rbac.RequirePermission(rbacRepo, resource, action)
 	}
-	// Все защищённые маршруты используют единый Bearer middleware и общий кэш
-	// состояния доступа, поэтому блокировка и выход применяются согласованно.
-	bearer := auth.ProtectedAuth(tokens, sessionRepo, userRepo, accessCache)
-	r.With(bearer, require("metrics", "read")).Get("/metrics", metrics.Expose)
-	auth.RegisterRoutes(r, authSvc, userRepo, sessionRepo, bearer, accessCache)
-	users.RegisterRoutes(r, userSvc, bearer, require)
-	ldap.RegisterRoutes(r, ldapSvc, bearer, require)
-	oauth.RegisterRoutes(r, oauthSvc, bearer, require)
-	rbac.RegisterRoutes(r, rbacSvc, bearer, rbacRepo)
-	audit.RegisterRoutes(r, auditRepo, bearer, require)
-	account.RegisterRoutes(r, accountSvc, authSvc, bearer)
+	// Browser-сессии проверяются непосредственно в PostgreSQL на каждом запросе.
+	protected := auth.ProtectedAuth(sessionRepo, userRepo)
+	r.With(protected, require("metrics", "read")).Get("/metrics", metrics.Expose)
+	auth.RegisterRoutes(r, authSvc, userRepo, sessionRepo, protected)
+	rbac.RegisterSessionPermissions(r, rbacRepo, protected)
+	users.RegisterRoutes(r, userSvc, protected, require)
+	ldap.RegisterRoutes(r, ldapSvc, protected, require)
+	oauth.RegisterRoutes(r, oauthSvc, protected, require)
+	rbac.RegisterRoutes(r, rbacSvc, protected, rbacRepo)
+	audit.RegisterRoutes(r, auditRepo, protected, require)
+	account.RegisterRoutes(r, accountSvc, authSvc, protected)
 	brokerRepo := broker.NewPostgresRepository(pool, encryptor)
 	brokerSvc := broker.NewService(brokerRepo, authSvc, auditRepo, cfg.OIDC.Issuer)
-	broker.RegisterRoutes(r, brokerSvc, bearer, require)
+	broker.RegisterRoutes(r, brokerSvc, protected, require)
 	startCleanup(ctx, pool, logger)
 	registerSPA(r, logger)
 	oidc.RegisterRoutes(r, oidcSvc, userRepo, oauthRepo)

@@ -9,6 +9,8 @@ import (
 )
 
 type Provider struct {
+	Issuer       string    `json:"issuer"`
+	JWKSURL      string    `json:"jwks_url"`
 	ID           uuid.UUID `json:"id"`
 	Code         string    `json:"code"`
 	Name         string    `json:"name"`
@@ -25,6 +27,9 @@ type Provider struct {
 }
 
 type LoginState struct {
+	CreatedAt    time.Time
+	ProviderID   uuid.UUID
+	NonceHash    []byte
 	StateHash    []byte
 	ProviderCode string
 	ContinueURL  string
@@ -32,6 +37,7 @@ type LoginState struct {
 }
 
 type IdentityClaims struct {
+	StartedAt     time.Time
 	Subject       string
 	Email         string
 	EmailVerified bool
@@ -60,6 +66,12 @@ type Repository interface {
 func applyPreset(p Provider) Provider {
 	switch p.Type {
 	case "google":
+		if p.Issuer == "" {
+			p.Issuer = "https://accounts.google.com"
+		}
+		if p.JWKSURL == "" {
+			p.JWKSURL = "https://www.googleapis.com/oauth2/v3/certs"
+		}
 		if p.AuthorizeURL == "" {
 			p.AuthorizeURL = "https://accounts.google.com/o/oauth2/v2/auth"
 		}
@@ -82,6 +94,9 @@ func applyPreset(p Provider) Provider {
 		if p.Scopes == "" || p.Scopes == "openid profile email" {
 			p.Scopes = "read:user user:email"
 		}
+	}
+	if p.Type != "github" && p.Scopes == "" {
+		p.Scopes = "openid profile email"
 	}
 	return p
 }

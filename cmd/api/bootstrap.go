@@ -72,6 +72,6 @@ func runBootstrapAdmin() int {
 		logger.Error("Не удалось создать первого администратора", "error", err)
 		return 1
 	}
-	fmt.Fprintln(os.Stdout, "Первый администратор создан:", u.ID)
+	_, _ = fmt.Fprintln(os.Stdout, "Первый администратор создан:", u.ID)
 	return 0
 }

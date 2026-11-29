@@ -1,10 +1,12 @@
 <script setup>
 import { onMounted, ref } from 'vue'
+import { useAuthStore } from '../stores/auth'
 import api, { apiError } from '../api'
 import { useI18n } from 'vue-i18n'
 
 const groups = ref([])
 const { t } = useI18n()
+const auth = useAuthStore()
 const roles = ref([])
 const error = ref('')
 const creating = ref(false)
@@ -16,7 +18,7 @@ const groupRoles = ref([])
 
 async function load() {
   try {
-    const [g, r] = await Promise.all([api.get('/api/v1/groups'), api.get('/api/v1/roles')])
+    const [g, r] = await Promise.all([api.get('/api/v1/groups'), auth.can('roles:read') ? api.get('/api/v1/roles').catch(() => ({data:[]})) : Promise.resolve({data:[]})])
     groups.value = g.data
     roles.value = r.data
   } catch (e) {
@@ -91,7 +93,7 @@ async function toggleRole(groupId, role, assigned) {
 <template>
   <div class="d-flex justify-content-between align-items-center mb-3">
     <h3 class="mb-0">{{ $t('groups.title') }}</h3>
-    <button class="btn btn-primary btn-sm" @click="creating = !creating">{{ $t('groups.create') }}</button>
+    <button class="btn btn-primary btn-sm" v-if="auth.can('groups:create')" @click="creating = !creating">{{ $t('groups.create') }}</button>
   </div>
   <p class="text-muted small">{{ $t('groups.help') }}</p>
   <div v-if="error" class="alert alert-danger py-2">{{ error }}</div>
@@ -124,9 +126,9 @@ async function toggleRole(groupId, role, assigned) {
             <td>{{ g.name }}</td>
             <td class="text-muted">{{ g.description }}</td>
             <td class="text-end">
-              <button class="btn btn-outline-primary btn-sm me-1" @click="openRoles(g)">{{ $t('groups.roles') }}</button>
-              <button class="btn btn-outline-secondary btn-sm me-1" @click="startEdit(g)">{{ $t('common.edit') }}</button>
-              <button class="btn btn-outline-danger btn-sm" @click="removeGroup(g)">{{ $t('common.delete') }}</button>
+              <button class="btn btn-outline-primary btn-sm me-1" v-if="auth.can('roles:read')" @click="openRoles(g)">{{ $t('groups.roles') }}</button>
+              <button class="btn btn-outline-secondary btn-sm me-1" v-if="auth.can('groups:update')" @click="startEdit(g)">{{ $t('common.edit') }}</button>
+              <button class="btn btn-outline-danger btn-sm" v-if="auth.can('groups:delete')" @click="removeGroup(g)">{{ $t('common.delete') }}</button>
             </td>
           </template>
         </tr>
@@ -139,7 +141,7 @@ async function toggleRole(groupId, role, assigned) {
                   type="checkbox"
                   :id="g.id + r.id"
                   :checked="groupRoles.includes(r.id)"
-                  @change="toggleRole(g.id, r, groupRoles.includes(r.id))"
+                  :disabled="!auth.can('groups:assign')" @change="toggleRole(g.id, r, groupRoles.includes(r.id))"
                 />
                 <label class="form-check-label" :for="g.id + r.id">{{ r.code }}</label>
               </div>

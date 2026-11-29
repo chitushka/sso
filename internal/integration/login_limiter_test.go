@@ -18,9 +18,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chitushka/sso/internal/account"
 	"github.com/chitushka/sso/internal/audit"
 	"github.com/chitushka/sso/internal/auth"
 	"github.com/chitushka/sso/internal/middleware"
+	"github.com/chitushka/sso/internal/secrets"
 	"github.com/chitushka/sso/internal/storage"
 	"github.com/chitushka/sso/internal/users"
 	"github.com/go-chi/chi/v5"
@@ -29,11 +31,19 @@ import (
 )
 
 func loginLimiterService(pool *pgxpool.Pool) *auth.Service {
-	return auth.NewService(users.NewPostgresRepository(pool), nil, audit.NewPostgresRepository(pool), auth.NewArgon2idHasher(), nil, time.Hour).
-		WithLockout(auth.NewPostgresLoginAttemptRepository(pool)).
-		WithLoginLimiters(
-			middleware.NewPostgresTokenBucketLimiter(pool, auth.PasswordLoginRate, auth.PasswordLoginBurst),
-			middleware.NewPostgresTokenBucketLimiter(pool, auth.MFALoginRate, auth.MFALoginBurst))
+	repo := users.NewPostgresRepository(pool)
+	hasher := auth.NewArgon2idHasher()
+	aud := audit.NewPostgresRepository(pool)
+	verifier := account.NewService(repo, account.NewPostgresTokenRepository(pool), account.NewPostgresRecoveryCodeRepository(pool), hasher, secrets.NewAESGCM(testEncryptionKey), &captureMailer{}, aud, "http://localhost:8080", middleware.NewPostgresTokenBucketLimiter(pool, account.MFASettingsRate, account.MFASettingsBurst))
+	return loginLimiterMFAService(pool, verifier)
+}
+func loginLimiterMFAService(pool *pgxpool.Pool, verifier auth.MFAVerifier) *auth.Service {
+	svc, err := auth.NewService(users.NewPostgresRepository(pool), auth.NewPostgresSessionRepository(pool), audit.NewPostgresRepository(pool), auth.NewArgon2idHasher(), time.Hour, auth.LoginSecurity{MFA: verifier, Pending: auth.NewPostgresSessionRepository(pool),
+		PasswordLimiter: middleware.NewPostgresTokenBucketLimiter(pool, auth.PasswordLoginRate, auth.PasswordLoginBurst), MFALimiter: middleware.NewPostgresTokenBucketLimiter(pool, auth.MFALoginRate, auth.MFALoginBurst)})
+	if err != nil {
+		panic(err)
+	}
+	return svc
 }
 
 // TestLoginLimiterWorker выполняется только в отдельных процессах теста ниже.
@@ -127,7 +137,7 @@ func TestLoginLimiterRecoveryAndHTTP(t *testing.T) {
 	handlers := make([]http.Handler, 2)
 	for i := range handlers {
 		r := chi.NewRouter()
-		auth.RegisterRoutes(r, loginLimiterService(pool), nil, nil, func(h http.Handler) http.Handler { return h }, nil)
+		auth.RegisterRoutes(r, loginLimiterService(pool), nil, nil, func(h http.Handler) http.Handler { return h })
 		handlers[i] = r
 	}
 	for i := 0; i < auth.PasswordLoginBurst+2; i++ {
@@ -243,8 +253,8 @@ func TestMFALimiterAcrossInstances(t *testing.T) {
 		t.Fatal(err)
 	}
 	services := []*auth.Service{
-		loginLimiterService(pool).WithMFA(verifier, pending),
-		loginLimiterService(pool).WithMFA(verifier, pending),
+		loginLimiterMFAService(pool, verifier),
+		loginLimiterMFAService(pool, verifier),
 	}
 	var wg sync.WaitGroup
 	for i := 0; i < 12; i++ {

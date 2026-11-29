@@ -11,6 +11,7 @@ import (
 )
 
 type Session struct {
+	AuthTime  time.Time  `json:"auth_time"`
 	ID        uuid.UUID  `json:"id"`
 	UserID    uuid.UUID  `json:"user_id"`
 	TokenHash string     `json:"-"`

@@ -135,12 +135,6 @@ func (s *Service) StartRotation(ctx context.Context, logger *slog.Logger) {
 	}()
 }
 
-func (s *Service) adminAudience() string { return s.issuer + "/api/v1" }
-
-func (s *Service) Issue(ctx context.Context, u users.User) (string, time.Time, error) {
-	return s.issueAccessToken(ctx, u, s.adminAudience(), "", "", auth.TokenTypeAdminAccess, s.accessTTL, "at+jwt", uuid.Nil)
-}
-
 func (s *Service) IssueOAuthAccessToken(ctx context.Context, u users.User, clientID, scope string, clientInstanceID uuid.UUID) (string, time.Time, error) {
 	return s.issueAccessToken(ctx, u, clientID, clientID, scope, auth.TokenTypeOAuthAccess, s.accessTTL, "at+jwt", clientInstanceID)
 }
@@ -154,12 +148,10 @@ func (s *Service) issueAccessToken(ctx context.Context, u users.User, audience, 
 		return "", time.Time{}, errors.New("token audience is required")
 	}
 	instanceID := ""
-	if tokenType != auth.TokenTypeAdminAccess {
-		if clientInstanceID == uuid.Nil {
-			return "", time.Time{}, errors.New("client instance is required")
-		}
-		instanceID = clientInstanceID.String()
+	if clientInstanceID == uuid.Nil {
+		return "", time.Time{}, errors.New("требуется экземпляр клиента")
 	}
+	instanceID = clientInstanceID.String()
 	k, err := s.keys.ActiveKey(ctx)
 	if err != nil {
 		return "", time.Time{}, err
@@ -192,10 +184,6 @@ func parsePrivateKey(raw string) (*rsa.PrivateKey, error) {
 		return nil, errors.New("invalid OIDC private key")
 	}
 	return x509.ParsePKCS1PrivateKey(block.Bytes)
-}
-
-func (s *Service) VerifyAdminAccessToken(ctx context.Context, raw string) (*auth.Claims, error) {
-	return s.verifyAccessToken(ctx, raw, s.adminAudience(), "at+jwt", auth.TokenTypeAdminAccess)
 }
 
 func (s *Service) VerifyOAuthAccessToken(ctx context.Context, raw, audience string) (*auth.Claims, error) {
@@ -259,11 +247,9 @@ func (s *Service) verifyAccessToken(ctx context.Context, raw, audience, headerTy
 	if !allowed {
 		return nil, errors.New("invalid token type")
 	}
-	if claims.TokenType != auth.TokenTypeAdminAccess {
-		id, err := uuid.Parse(claims.ClientInstanceID)
-		if err != nil || id == uuid.Nil {
-			return nil, errors.New("invalid client instance")
-		}
+	id, err := uuid.Parse(claims.ClientInstanceID)
+	if err != nil || id == uuid.Nil {
+		return nil, errors.New("неверный экземпляр клиента")
 	}
 	claims.UserID = claims.Subject
 	return claims, nil
@@ -277,7 +263,7 @@ func parsePublicKey(raw string) (*rsa.PublicKey, error) {
 	return x509.ParsePKCS1PublicKey(block.Bytes)
 }
 
-func (s *Service) IssueIDToken(ctx context.Context, u users.User, clientID, nonce string, authTime time.Time) (string, error) {
+func (s *Service) IssueIDToken(ctx context.Context, u users.User, clientID, nonce, scope string, authTime time.Time) (string, error) {
 	k, err := s.keys.ActiveKey(ctx)
 	if err != nil {
 		return "", err
@@ -291,56 +277,57 @@ func (s *Service) IssueIDToken(ctx context.Context, u users.User, clientID, nonc
 		return "", err
 	}
 	now := time.Now()
-	claims := jwt.MapClaims{"iss": s.issuer, "sub": u.ID.String(), "aud": clientID, "exp": now.Add(15 * time.Minute).Unix(), "iat": now.Unix(), "auth_time": authTime.Unix(), "nonce": nonce, "email": u.Email, "preferred_username": u.Username}
+	claims := jwt.MapClaims{"iss": s.issuer, "sub": u.ID.String(), "aud": clientID, "exp": now.Add(15 * time.Minute).Unix(), "iat": now.Unix(), "auth_time": authTime.Unix(), "nonce": nonce, "token_use": "id"}
+	for _, sc := range strings.Fields(scope) {
+		if sc == "email" {
+			claims["email"] = u.Email
+			claims["email_verified"] = u.EmailVerified
+		}
+		if sc == "profile" {
+			claims["preferred_username"] = u.Username
+		}
+	}
 	t := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
 	t.Header["kid"] = k.Kid
+	t.Header["typ"] = "JWT"
 	return t.SignedString(priv)
 }
 
-// VerifyIDToken validates an id_token_hint (RS256 signature via stored public
-// keys, issuer match) and returns its subject and audience.
+// hintClaims разрешает истёкший exp только в узком сценарии RP logout.
+// Подпись, issuer, nbf и iat проверяет JWT-валидатор; exp и возраст обязательны ниже.
+type hintClaims struct {
+	jwt.RegisteredClaims
+	Purpose string         `json:"token_use"`
+	Events  map[string]any `json:"events"`
+}
+
+func (c hintClaims) GetExpirationTime() (*jwt.NumericDate, error) { return nil, nil }
+
 func (s *Service) VerifyIDToken(ctx context.Context, raw string) (string, string, error) {
 	keys, err := s.keys.PublicKeys(ctx)
 	if err != nil {
 		return "", "", err
 	}
-	claims := jwt.MapClaims{}
+	claims := &hintClaims{}
 	token, err := jwt.ParseWithClaims(raw, claims, func(t *jwt.Token) (any, error) {
-		if t.Method.Alg() != jwt.SigningMethodRS256.Alg() {
-			return nil, errors.New("invalid alg")
+		if t.Header["typ"] != "JWT" {
+			return nil, errors.New("неверное назначение hint")
 		}
 		kid, _ := t.Header["kid"].(string)
 		for _, k := range keys {
-			if k.Kid == kid {
-				block, _ := pem.Decode([]byte(k.PublicKeyPEM))
-				if block == nil {
-					return nil, errors.New("invalid OIDC public key")
-				}
-				return x509.ParsePKCS1PublicKey(block.Bytes)
+			if kid != "" && k.Kid == kid && k.Alg == "RS256" {
+				return parsePublicKey(k.PublicKeyPEM)
 			}
 		}
-		return nil, errors.New("unknown kid")
-	}, jwt.WithIssuer(s.issuer), jwt.WithoutClaimsValidation())
-	if err != nil || !token.Valid {
-		return "", "", errors.New("invalid id token")
+		return nil, errors.New("неизвестный ключ hint")
+	}, jwt.WithValidMethods([]string{"RS256"}), jwt.WithIssuer(s.issuer), jwt.WithIssuedAt(), jwt.WithLeeway(30*time.Second))
+	if err != nil || !token.Valid || claims.Purpose != "id" || len(claims.Events) != 0 || claims.Subject == "" || len(claims.Audience) != 1 || claims.Audience[0] == "" || claims.IssuedAt == nil || claims.ExpiresAt == nil {
+		return "", "", errors.New("неверный ID Token hint")
 	}
-	// Expiry itself is deliberately not enforced (RP-initiated logout allows an
-	// expired hint), but the hint must not be usable forever: bound its age via
-	// iat so a leaked id_token cannot drive logout indefinitely.
-	if iss, _ := claims["iss"].(string); iss != s.issuer {
-		return "", "", errors.New("invalid issuer")
+	if time.Since(claims.IssuedAt.Time) > maxLogoutHintAge || !claims.ExpiresAt.After(claims.IssuedAt.Time) {
+		return "", "", errors.New("недопустимое время ID Token hint")
 	}
-	if iat, ok := claims["iat"].(float64); ok {
-		if time.Since(time.Unix(int64(iat), 0)) > maxLogoutHintAge {
-			return "", "", errors.New("id token hint too old")
-		}
-	}
-	sub, _ := claims["sub"].(string)
-	aud, _ := claims["aud"].(string)
-	if sub == "" || aud == "" {
-		return "", "", errors.New("missing sub or aud")
-	}
-	return sub, aud, nil
+	return claims.Subject, claims.Audience[0], nil
 }
 
 // IssueLogoutToken builds an OIDC back-channel logout token (RS256).
@@ -369,6 +356,7 @@ func (s *Service) IssueLogoutToken(ctx context.Context, sub, clientID string) (s
 	}
 	t := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
 	t.Header["kid"] = k.Kid
+	t.Header["typ"] = "logout+jwt"
 	return t.SignedString(priv)
 }
 

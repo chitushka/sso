@@ -40,7 +40,7 @@ func clearBrokerStateCookie(w http.ResponseWriter, req *http.Request) {
 	})
 }
 
-func RegisterRoutes(r chi.Router, svc *Service, bearerAuth func(http.Handler) http.Handler, require func(string, string) func(http.Handler) http.Handler) {
+func RegisterRoutes(r chi.Router, svc *Service, protectedAuth func(http.Handler) http.Handler, require func(string, string) func(http.Handler) http.Handler) {
 	// Публичный список определяет кнопки внешнего входа на странице авторизации.
 	r.Get("/api/v1/broker/providers", func(w http.ResponseWriter, req *http.Request) {
 		out, err := svc.PublicProviders(req.Context())
@@ -87,6 +87,14 @@ func RegisterRoutes(r chi.Router, svc *Service, bearerAuth func(http.Handler) ht
 			http.Redirect(w, req, "/login?broker_error=failed", http.StatusFound)
 			return
 		}
+		if res.MFARequired {
+			auth.SetMFACookie(w, req, res.MFAToken)
+			if !safeContinue(cont) {
+				cont = "/"
+			}
+			http.Redirect(w, req, "/login?mfa=1&continue="+url.QueryEscape(cont), http.StatusFound)
+			return
+		}
 		if err := auth.SetSessionCookies(w, req, res); err != nil {
 			http.Redirect(w, req, "/login?broker_error=failed", http.StatusFound)
 			return
@@ -98,7 +106,7 @@ func RegisterRoutes(r chi.Router, svc *Service, bearerAuth func(http.Handler) ht
 	})
 
 	r.Route("/api/v1/identity-providers", func(r chi.Router) {
-		r.Use(bearerAuth)
+		r.Use(protectedAuth)
 		r.With(require("identity_providers", "read")).Get("/", func(w http.ResponseWriter, req *http.Request) {
 			out, err := svc.List(req.Context())
 			if err != nil {

@@ -15,7 +15,7 @@ type loginRequest struct {
 	Password string `json:"password"`
 }
 
-func RegisterRoutes(r chi.Router, svc *Service, userRepo users.Repository, sessions SessionBrowser, protectedAuth func(http.Handler) http.Handler, revocations TokenChecker) {
+func RegisterRoutes(r chi.Router, svc *Service, userRepo users.Repository, sessions SessionBrowser, protectedAuth func(http.Handler) http.Handler) {
 	r.Route("/api/v1/auth", func(r chi.Router) {
 		r.Post("/login", func(w http.ResponseWriter, r *http.Request) {
 			httpx.NoStore(w)
@@ -44,6 +44,7 @@ func RegisterRoutes(r chi.Router, svc *Service, userRepo users.Repository, sessi
 				return
 			}
 			if !res.MFARequired {
+				ClearMFACookie(w, r)
 				if err := SetSessionCookies(w, r, res); err != nil {
 					httpx.Error(w, 500, "login failed")
 					return
@@ -67,7 +68,7 @@ func RegisterRoutes(r chi.Router, svc *Service, userRepo users.Repository, sessi
 			httpx.JSON(w, 200, map[string]string{"status": "logged_out"})
 		})
 		r.With(protectedAuth).Get("/sessions", func(w http.ResponseWriter, r *http.Request) {
-			claims := ClaimsFromContext(r.Context())
+			claims := IdentityFromContext(r.Context())
 			userID, err := uuid.Parse(claims.UserID)
 			if err != nil {
 				httpx.Error(w, 401, "invalid token")
@@ -81,7 +82,7 @@ func RegisterRoutes(r chi.Router, svc *Service, userRepo users.Repository, sessi
 			httpx.JSON(w, 200, out)
 		})
 		r.With(protectedAuth).Delete("/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
-			claims := ClaimsFromContext(r.Context())
+			claims := IdentityFromContext(r.Context())
 			userID, err := uuid.Parse(claims.UserID)
 			if err != nil {
 				httpx.Error(w, 401, "invalid token")
@@ -103,7 +104,7 @@ func RegisterRoutes(r chi.Router, svc *Service, userRepo users.Repository, sessi
 			httpx.JSON(w, 200, map[string]string{"status": "revoked"})
 		})
 		r.With(protectedAuth).Delete("/sessions", func(w http.ResponseWriter, r *http.Request) {
-			claims := ClaimsFromContext(r.Context())
+			claims := IdentityFromContext(r.Context())
 			userID, err := uuid.Parse(claims.UserID)
 			if err != nil {
 				httpx.Error(w, 401, "invalid token")
@@ -113,16 +114,11 @@ func RegisterRoutes(r chi.Router, svc *Service, userRepo users.Repository, sessi
 				httpx.Error(w, 500, "failed to revoke sessions")
 				return
 			}
-			// Выход на всех устройствах также отзывает уже выданные access-токены
-			// и очищает кэш, чтобы ограничение применилось немедленно.
-			if inv, ok := revocations.(TokenCacheInvalidator); ok {
-				inv.Invalidate(userID)
-			}
 			ClearSessionCookies(w, r)
 			httpx.JSON(w, 200, map[string]string{"status": "all_revoked"})
 		})
 		r.With(protectedAuth).Get("/me", func(w http.ResponseWriter, r *http.Request) {
-			claims := ClaimsFromContext(r.Context())
+			claims := IdentityFromContext(r.Context())
 			id, err := uuid.Parse(claims.UserID)
 			if err != nil {
 				httpx.Error(w, 401, "invalid token")

@@ -10,9 +10,9 @@ import (
 	"strconv"
 )
 
-func RegisterRoutes(r chi.Router, svc *Service, bearerAuth func(http.Handler) http.Handler, require func(string, string) func(http.Handler) http.Handler) {
+func RegisterRoutes(r chi.Router, svc *Service, protectedAuth func(http.Handler) http.Handler, require func(string, string) func(http.Handler) http.Handler) {
 	r.Route("/api/v1/users", func(r chi.Router) {
-		r.Use(bearerAuth)
+		r.Use(protectedAuth)
 		r.With(require("users", "read")).Get("/", func(w http.ResponseWriter, r *http.Request) {
 			limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 			offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))

@@ -56,9 +56,7 @@ func (s *Service) CreateGroup(ctx context.Context, in CreateGroupInput) (Group, 
 	if err != nil {
 		return Group{}, err
 	}
-	if err := audit.Write(ctx, s.audit, audit.Event{Action: "group_created", TargetType: "group", TargetID: g.ID.String()}); err != nil {
-		return Group{}, err
-	}
+	audit.Telemetry(ctx, s.audit, audit.Event{Action: "group_created", TargetType: "group", TargetID: g.ID.String()})
 	return g, nil
 }
 func (s *Service) UpdateGroup(ctx context.Context, id uuid.UUID, in UpdateGroupInput) (Group, error) {
@@ -70,16 +68,15 @@ func (s *Service) UpdateGroup(ctx context.Context, id uuid.UUID, in UpdateGroupI
 	if err != nil {
 		return Group{}, err
 	}
-	if err := audit.Write(ctx, s.audit, audit.Event{Action: "group_updated", TargetType: "group", TargetID: g.ID.String()}); err != nil {
-		return Group{}, err
-	}
+	audit.Telemetry(ctx, s.audit, audit.Event{Action: "group_updated", TargetType: "group", TargetID: g.ID.String()})
 	return g, nil
 }
 func (s *Service) DeleteGroup(ctx context.Context, id uuid.UUID) error {
 	if err := s.repo.DeleteGroup(ctx, id); err != nil {
 		return err
 	}
-	return audit.Write(ctx, s.audit, audit.Event{Action: "group_deleted", TargetType: "group", TargetID: id.String()})
+	audit.Telemetry(ctx, s.audit, audit.Event{Action: "group_deleted", TargetType: "group", TargetID: id.String()})
+	return nil
 }
 func (s *Service) ListGroupRoles(ctx context.Context, groupID uuid.UUID) ([]Role, error) {
 	return s.repo.ListGroupRoles(ctx, groupID)
@@ -88,13 +85,15 @@ func (s *Service) AssignRoleToGroup(ctx context.Context, groupID, roleID uuid.UU
 	if err := s.repo.AssignRoleToGroup(ctx, groupID, roleID); err != nil {
 		return err
 	}
-	return audit.Write(ctx, s.audit, audit.Event{Action: "group_role_assigned", TargetType: "group", TargetID: groupID.String()})
+	audit.Telemetry(ctx, s.audit, audit.Event{Action: "group_role_assigned", TargetType: "group", TargetID: groupID.String()})
+	return nil
 }
 func (s *Service) RemoveRoleFromGroup(ctx context.Context, groupID, roleID uuid.UUID) error {
 	if err := s.repo.RemoveRoleFromGroup(ctx, groupID, roleID); err != nil {
 		return err
 	}
-	return audit.Write(ctx, s.audit, audit.Event{Action: "group_role_removed", TargetType: "group", TargetID: groupID.String()})
+	audit.Telemetry(ctx, s.audit, audit.Event{Action: "group_role_removed", TargetType: "group", TargetID: groupID.String()})
+	return nil
 }
 func (s *Service) ListUserGroups(ctx context.Context, userID uuid.UUID) ([]Group, error) {
 	return s.repo.ListUserGroups(ctx, userID)
@@ -103,11 +102,13 @@ func (s *Service) AssignGroupToUser(ctx context.Context, userID, groupID uuid.UU
 	if err := s.repo.AssignGroupToUser(ctx, userID, groupID, "manual"); err != nil {
 		return err
 	}
-	return audit.Write(ctx, s.audit, audit.Event{Action: "group_assigned", TargetType: "user", TargetID: userID.String()})
+	audit.Telemetry(ctx, s.audit, audit.Event{Action: "group_assigned", TargetType: "user", TargetID: userID.String()})
+	return nil
 }
 func (s *Service) RemoveGroupFromUser(ctx context.Context, userID, groupID uuid.UUID) error {
 	if err := s.repo.RemoveGroupFromUser(ctx, userID, groupID); err != nil {
 		return err
 	}
-	return audit.Write(ctx, s.audit, audit.Event{Action: "group_removed", TargetType: "user", TargetID: userID.String()})
+	audit.Telemetry(ctx, s.audit, audit.Event{Action: "group_removed", TargetType: "user", TargetID: userID.String()})
+	return nil
 }

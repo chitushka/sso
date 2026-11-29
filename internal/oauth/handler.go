@@ -57,9 +57,9 @@ func clientCredentials(r *http.Request) (string, string) {
 	return clientID, clientSecret
 }
 
-func RegisterRoutes(r chi.Router, svc *Service, bearerAuth func(http.Handler) http.Handler, require func(string, string) func(http.Handler) http.Handler) {
+func RegisterRoutes(r chi.Router, svc *Service, protectedAuth func(http.Handler) http.Handler, require func(string, string) func(http.Handler) http.Handler) {
 	r.Route("/api/v1/oauth/clients", func(r chi.Router) {
-		r.Use(bearerAuth)
+		r.Use(protectedAuth)
 		r.With(require("oauth_clients", "read")).Get("/", func(w http.ResponseWriter, r *http.Request) {
 			out, err := svc.ListClients(r.Context())
 			if err != nil {
@@ -228,14 +228,13 @@ func RegisterRoutes(r chi.Router, svc *Service, bearerAuth func(http.Handler) ht
 	r.Get("/oauth2/logout", logout)
 	r.Post("/oauth2/logout", logout)
 	r.Get("/oauth2/consent", func(w http.ResponseWriter, r *http.Request) {
+		httpx.NoStore(w)
 		requestToken := r.URL.Query().Get("request")
-		var out ConsentInfo
-		var err error
-		if requestToken != "" {
-			out, err = svc.GetAuthorizationConsentInfo(r.Context(), sessionCookie(r), requestToken)
-		} else {
-			out, err = svc.GetConsentInfo(r.Context(), sessionCookie(r), r.URL.Query().Get("client_id"), r.URL.Query().Get("scope"))
+		if requestToken == "" {
+			oauthError(w, 400, "invalid_request", "request is required")
+			return
 		}
+		out, err := svc.GetAuthorizationConsentInfo(r.Context(), sessionCookie(r), requestToken)
 		if err != nil {
 			switch {
 			case errors.Is(err, ErrLoginRequired):
@@ -243,16 +242,14 @@ func RegisterRoutes(r chi.Router, svc *Service, bearerAuth func(http.Handler) ht
 			case errors.Is(err, ErrInvalidScope):
 				oauthError(w, 400, "invalid_scope", "requested scope is not allowed for this client")
 			default:
-				oauthError(w, 400, "invalid_request", err.Error())
+				consentError(w, err)
 			}
 			return
 		}
 		httpx.JSON(w, 200, out)
 	})
-	r.With(bearerAuth).Post("/oauth2/consent", func(w http.ResponseWriter, r *http.Request) {
+	r.With(protectedAuth).Post("/oauth2/consent", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			ClientID string `json:"client_id"`
-			Scope    string `json:"scope"`
 			Request  string `json:"request"`
 			Decision string `json:"decision"`
 		}
@@ -260,21 +257,20 @@ func RegisterRoutes(r chi.Router, svc *Service, bearerAuth func(http.Handler) ht
 			oauthError(w, 400, "invalid_request", "invalid json body")
 			return
 		}
-		if req.Request != "" && req.Decision == "deny" {
+		if req.Request == "" || (req.Decision != "allow" && req.Decision != "deny") {
+			oauthError(w, 400, "invalid_request", "request and supported decision are required")
+			return
+		}
+		if req.Decision == "deny" {
 			redirect, err := svc.DenyAuthorization(r.Context(), sessionCookie(r), req.Request)
 			if err != nil {
-				oauthError(w, 400, "invalid_request", err.Error())
+				consentError(w, err)
 				return
 			}
 			httpx.JSON(w, 200, map[string]string{"status": "denied", "redirect": redirect})
 			return
 		}
-		var err error
-		if req.Request != "" {
-			err = svc.GrantAuthorizationConsent(r.Context(), sessionCookie(r), req.Request)
-		} else {
-			err = svc.GrantConsent(r.Context(), sessionCookie(r), req.ClientID, req.Scope)
-		}
+		err := svc.GrantAuthorizationConsent(r.Context(), sessionCookie(r), req.Request)
 		if err != nil {
 			switch {
 			case errors.Is(err, ErrLoginRequired):
@@ -282,7 +278,7 @@ func RegisterRoutes(r chi.Router, svc *Service, bearerAuth func(http.Handler) ht
 			case errors.Is(err, ErrInvalidScope):
 				oauthError(w, 400, "invalid_scope", "requested scope is not allowed for this client")
 			default:
-				oauthError(w, 400, "invalid_request", err.Error())
+				consentError(w, err)
 			}
 			return
 		}
@@ -334,4 +330,20 @@ func RegisterRoutes(r chi.Router, svc *Service, bearerAuth func(http.Handler) ht
 		}
 		httpx.JSON(w, 200, out)
 	})
+}
+
+func consentError(w http.ResponseWriter, err error) {
+	if errors.Is(err, ErrLoginRequired) {
+		oauthError(w, 401, "login_required", "no active session")
+		return
+	}
+	if errors.Is(err, ErrInvalidScope) {
+		oauthError(w, 400, "invalid_scope", "requested scope is not allowed")
+		return
+	}
+	if errors.Is(err, ErrAuthorizationRequest) || errors.Is(err, ErrInvalidGrant) || errors.Is(err, ErrInvalidClient) || errors.Is(err, storage.ErrNotFound) {
+		oauthError(w, 400, "invalid_request", "authorization request is invalid or expired")
+		return
+	}
+	oauthError(w, 500, "server_error", "consent could not be processed")
 }

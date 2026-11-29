@@ -46,7 +46,9 @@ func newLoginBudget(burst int) *loginBudget {
 func TestLoginAccountBudgetAcrossIPAndCase(t *testing.T) {
 	budget := newLoginBudget(2)
 	aud := &memAudit{}
-	svc := newLockoutService(newMemAttempts(), aud).WithLoginLimiters(budget, newLoginBudget(1))
+	svc := newTestService(aud)
+	svc.passwordLimiter = budget
+	svc.mfaLimiter = newLoginBudget(1)
 	for i, name := range []string{"ALICE", "Alice", "alice"} {
 		_, err := svc.Login(context.Background(), LoginInput{Username: name, Password: "wrong", IP: fmt.Sprintf("192.0.2.%d", i+1)})
 		want := ErrInvalidCredentials
@@ -67,12 +69,13 @@ func TestLoginAccountBudgetAcrossIPAndCase(t *testing.T) {
 }
 
 func TestPasswordBudgetDoesNotResetOrConsumeMFA(t *testing.T) {
-	u := newLockoutService(newMemAttempts(), &memAudit{}).users.(*memUsers).u
+	u := newTestService(&memAudit{}).users.(*memUsers).u
 	u.MFAEnabled = true
 	passwordBudget, mfaBudget := newLoginBudget(1), newLoginBudget(2)
-	svc := NewService(&memUsers{u: u}, memSessions{}, &memAudit{}, memHasher{}, memTokens{}, time.Hour).
-		WithMFA(fakeMFAVerifier{valid: "123456"}, newMemMFALogins()).
-		WithLoginLimiters(passwordBudget, mfaBudget)
+	svc, err := NewService(&memUsers{u: u}, memSessions{}, &memAudit{}, memHasher{}, time.Hour, LoginSecurity{MFA: fakeMFAVerifier{valid: "123456"}, Pending: newMemMFALogins(), PasswordLimiter: passwordBudget, MFALimiter: mfaBudget})
+	if err != nil {
+		t.Fatal(err)
+	}
 	pending, err := svc.Login(context.Background(), LoginInput{Username: "ALICE", Password: "correct-password"})
 	if err != nil || !pending.MFARequired {
 		t.Fatalf("первый фактор: %+v %v", pending, err)
@@ -96,7 +99,8 @@ func TestPasswordBudgetDoesNotResetOrConsumeMFA(t *testing.T) {
 }
 
 func TestSuccessfulLoginDoesNotResetAccountBudget(t *testing.T) {
-	svc := newLockoutService(newMemAttempts(), &memAudit{}).WithLoginLimiters(newLoginBudget(1), nil)
+	svc := newTestService(&memAudit{})
+	svc.passwordLimiter = newLoginBudget(1)
 	in := LoginInput{Username: "alice", Password: "correct-password"}
 	if _, err := svc.Login(context.Background(), in); err != nil {
 		t.Fatal(err)
@@ -109,9 +113,11 @@ func TestSuccessfulLoginDoesNotResetAccountBudget(t *testing.T) {
 func TestLoginLimiterUnavailableHTTP(t *testing.T) {
 	budget := newLoginBudget(1)
 	budget.err = errors.New("недоступна БД")
-	svc := newLockoutService(newMemAttempts(), &memAudit{}).WithLoginLimiters(budget, budget)
+	svc := newTestService(&memAudit{})
+	svc.passwordLimiter = budget
+	svc.mfaLimiter = budget
 	router := chi.NewRouter()
-	RegisterRoutes(router, svc, nil, nil, func(h http.Handler) http.Handler { return h }, nil)
+	RegisterRoutes(router, svc, nil, nil, func(h http.Handler) http.Handler { return h })
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"username":"alice","password":"correct-password"}`))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
@@ -125,18 +131,14 @@ func TestLoginLimiterUnavailableHTTP(t *testing.T) {
 	}
 }
 
-func TestLoginUsesSameNormalizedNameForSearchAuditAndLockout(t *testing.T) {
-	attempts := newMemAttempts()
+func TestLoginUsesSameNormalizedNameForSearchAndAudit(t *testing.T) {
 	aud := &memAudit{}
-	svc := newLockoutService(attempts, aud)
+	svc := newTestService(aud)
 	if _, err := svc.Login(context.Background(), LoginInput{Username: "ALICE", Password: "correct-password", IP: "ip"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.Login(context.Background(), LoginInput{Username: "ALICE", Password: "wrong", IP: "ip"}); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatal(err)
-	}
-	if attempts.attempts["alice|ip"] != 1 {
-		t.Fatal("lockout использует другой регистр")
 	}
 	if aud.events[len(aud.events)-1].TargetID != "alice" {
 		t.Fatal("аудит использует другой регистр")

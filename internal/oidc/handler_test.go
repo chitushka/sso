@@ -65,9 +65,9 @@ func TestUserInfoRequiresCurrentUserOAuthToken(t *testing.T) {
 	if profile["preferred_username"] != "user" || profile["sub"] != u.ID.String() || profile["email"] != nil {
 		t.Fatal("раскрыт профиль вне scopes")
 	}
-	admin, _, _ := svc.Issue(ctx, u)
+	admin := "legacy-admin-jwt"
 	service, _, _ := svc.IssueClientCredentialsToken(ctx, u, "client", "openid")
-	idToken, _ := svc.IssueIDToken(ctx, u, "client", "nonce", time.Now())
+	idToken, _ := svc.IssueIDToken(ctx, u, "client", "nonce", "openid", time.Now())
 	wrongAudience, _, _ := svc.issueAccessToken(ctx, u, "other", "client", "openid", auth.TokenTypeOAuthAccess, time.Minute, "at+jwt", clients.client.ID)
 	expired, _, _ := svc.issueAccessToken(ctx, u, "client", "client", "openid", auth.TokenTypeOAuthAccess, -time.Hour, "at+jwt", clients.client.ID)
 	foreign, _, _ := NewService("https://other.example", keys).IssueOAuthAccessToken(ctx, u, "client", "openid", clients.client.ID)

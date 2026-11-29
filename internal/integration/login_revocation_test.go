@@ -83,7 +83,13 @@ func newLoginFixture(t *testing.T, withMFA bool) *loginFixture {
 }
 
 func (f *loginFixture) newService(hasher auth.PasswordHasher, verifier auth.MFAVerifier) *auth.Service {
-	return auth.NewService(f.users, f.sessions, f.audit, hasher, f.issuer, time.Hour).WithMFA(verifier, f.sessions)
+	svc, err := auth.NewService(f.users, f.sessions, f.audit, hasher, time.Hour, auth.LoginSecurity{MFA: verifier, Pending: f.sessions,
+		PasswordLimiter: middleware.NewPostgresTokenBucketLimiter(f.pool, auth.PasswordLoginRate, auth.PasswordLoginBurst),
+		MFALimiter:      middleware.NewPostgresTokenBucketLimiter(f.pool, auth.MFALoginRate, auth.MFALoginBurst)})
+	if err != nil {
+		panic(err)
+	}
+	return svc
 }
 
 func (f *loginFixture) login(t *testing.T) auth.LoginResult {
@@ -169,7 +175,7 @@ func TestPendingMFALoginRevoked(t *testing.T) {
 				t.Fatal("контекст хранится без хеша")
 			}
 			f.revoke(t, action)
-			if _, err := f.service.CompleteMFALogin(context.Background(), pending.MFAToken, "recovery-one", auth.LoginInput{}); !errors.Is(err, auth.ErrInvalidCredentials) {
+			if _, err := f.service.CompleteMFALogin(context.Background(), pending.MFAToken, "recovery-one", auth.LoginInput{}); !errors.Is(err, auth.ErrInvalidCredentials) && !errors.Is(err, auth.ErrInvalidMFAContext) {
 				t.Fatalf("отозванный первый фактор принят: %v", err)
 			}
 			assertNoLiveSessions(t, f)
@@ -253,7 +259,7 @@ func TestLoginRevocationDuringVerification(t *testing.T) {
 				unblock()
 				select {
 				case err := <-result:
-					if !errors.Is(err, auth.ErrInvalidCredentials) {
+					if !errors.Is(err, auth.ErrInvalidCredentials) && !errors.Is(err, auth.ErrInvalidMFAContext) {
 						t.Fatalf("незавершённый вход пережил отзыв: %v", err)
 					}
 				case <-time.After(10 * time.Second):
@@ -283,7 +289,7 @@ func TestMFALoginSingleUseAndExpiry(t *testing.T) {
 	for range 2 {
 		if err := <-errs; err == nil {
 			successes++
-		} else if !errors.Is(err, auth.ErrInvalidCredentials) {
+		} else if !errors.Is(err, auth.ErrInvalidCredentials) && !errors.Is(err, auth.ErrInvalidMFAContext) {
 			t.Fatal(err)
 		}
 	}
@@ -294,10 +300,10 @@ func TestMFALoginSingleUseAndExpiry(t *testing.T) {
 	if _, err := f.pool.Exec(ctx, `UPDATE mfa_login_challenges SET expires_at=clock_timestamp()-interval '1 second' WHERE token_hash=$1`, auth.HashSessionToken(pending.MFAToken)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.service.CompleteMFALogin(ctx, pending.MFAToken, "recovery-one", auth.LoginInput{}); !errors.Is(err, auth.ErrInvalidCredentials) {
+	if _, err := f.service.CompleteMFALogin(ctx, pending.MFAToken, "recovery-one", auth.LoginInput{}); !errors.Is(err, auth.ErrInvalidCredentials) && !errors.Is(err, auth.ErrInvalidMFAContext) {
 		t.Fatalf("истёкший контекст принят: %v", err)
 	}
-	if _, err := f.service.CompleteMFALogin(ctx, "eyJhbGciOiJSUzI1NiJ9.legacy.jwt", "recovery-one", auth.LoginInput{}); !errors.Is(err, auth.ErrInvalidCredentials) {
+	if _, err := f.service.CompleteMFALogin(ctx, "eyJhbGciOiJSUzI1NiJ9.legacy.jwt", "recovery-one", auth.LoginInput{}); !errors.Is(err, auth.ErrInvalidCredentials) && !errors.Is(err, auth.ErrInvalidMFAContext) {
 		t.Fatal("принят старый JWT-контекст")
 	}
 }
@@ -315,18 +321,21 @@ func TestGlobalLogoutRevokesAllCredentialsHTTP(t *testing.T) {
 	if _, err := f.pool.Exec(ctx, `INSERT INTO oauth_clients(client_id,name,type) VALUES($1,'Проверка отзыва','public')`, clientID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.pool.Exec(ctx, `INSERT INTO refresh_tokens(token_hash,family_id,user_id,client_id,expires_at,auth_version) VALUES($1,$2,$3,$4,now()+interval '1 hour',$5)`, auth.HashSessionToken(clientID), uuid.New(), f.user.ID, clientID, f.user.AuthVersion); err != nil {
+	if _, err := f.pool.Exec(ctx, `INSERT INTO refresh_tokens(token_hash,family_id,user_id,client_id,expires_at,auth_version,auth_time) VALUES($1,$2,$3,$4,now()+interval '1 hour',$5,clock_timestamp())`, auth.HashSessionToken(clientID), uuid.New(), f.user.ID, clientID, f.user.AuthVersion); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.pool.Exec(ctx, `INSERT INTO oauth_authorization_codes(code_hash,client_id,user_id,redirect_uri,scope,expires_at,auth_version) VALUES($1,$2,$3,'https://client.example/cb','openid',now()+interval '1 minute',$4)`, auth.HashSessionToken(clientID+"-code"), clientID, f.user.ID, f.user.AuthVersion); err != nil {
+	if _, err := f.pool.Exec(ctx, `INSERT INTO oauth_authorization_codes(code_hash,client_id,user_id,redirect_uri,scope,expires_at,auth_version,auth_time) VALUES($1,$2,$3,'https://client.example/cb','openid',now()+interval '1 minute',$4,clock_timestamp())`, auth.HashSessionToken(clientID+"-code"), clientID, f.user.ID, f.user.AuthVersion); err != nil {
 		t.Fatal(err)
 	}
 	// Сессия создана до отзыва: после ответа она также должна стать недействительной.
 	r := chi.NewRouter()
-	protected := auth.ProtectedAuth(oidc.NewService("http://localhost:8080", oidc.NewPostgresKeyStore(f.pool, secrets.NewAESGCM(testEncryptionKey))), f.sessions, f.users, f.users)
-	auth.RegisterRoutes(r, f.service, f.users, f.sessions, protected, f.users)
+	protected := auth.ProtectedAuth(f.sessions, f.users)
+	auth.RegisterRoutes(r, f.service, f.users, f.sessions, protected)
 	req := httptest.NewRequest(http.MethodDelete, "/api/v1/auth/sessions", nil)
-	req.Header.Set("Authorization", "Bearer "+login.AccessToken)
+	req.Header.Set("Origin", "http://example.com")
+	req.Header.Set("X-CSRF-Token", "csrf")
+	req.AddCookie(&http.Cookie{Name: "sso_session", Value: login.SessionToken})
+	req.AddCookie(&http.Cookie{Name: "sso_csrf", Value: "csrf"})
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {

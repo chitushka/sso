@@ -8,7 +8,6 @@ DROP TABLE public.audit_logs,
     public.identity_providers,
     public.ldap_group_mappings,
     public.ldap_providers,
-    public.login_attempts,
     public.mfa_login_challenges,
     public.mfa_recovery_codes,
     public.oauth_authorization_codes,
@@ -30,3 +29,5 @@ DROP TABLE public.audit_logs,
 DROP FUNCTION public.revoke_login_credentials();
 DROP FUNCTION public.advance_auth_version();
 DROP FUNCTION public.write_security_audit();
+
+DROP FUNCTION public.protect_identity_source();

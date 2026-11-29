@@ -10,9 +10,9 @@ import (
 	"github.com/google/uuid"
 )
 
-func RegisterRoutes(r chi.Router, svc *Service, bearerAuth func(http.Handler) http.Handler, repo Repository) {
+func RegisterRoutes(r chi.Router, svc *Service, protectedAuth func(http.Handler) http.Handler, repo Repository) {
 	r.Route("/api/v1/roles", func(r chi.Router) {
-		r.Use(bearerAuth)
+		r.Use(protectedAuth)
 		r.With(RequirePermission(repo, "roles", "read")).Get("/", func(w http.ResponseWriter, r *http.Request) {
 			out, err := svc.ListRoles(r.Context())
 			if err != nil {
@@ -130,7 +130,7 @@ func RegisterRoutes(r chi.Router, svc *Service, bearerAuth func(http.Handler) ht
 	})
 
 	r.Route("/api/v1/permissions", func(r chi.Router) {
-		r.Use(bearerAuth)
+		r.Use(protectedAuth)
 		r.With(RequirePermission(repo, "permissions", "read")).Get("/", func(w http.ResponseWriter, r *http.Request) {
 			out, err := svc.ListPermissions(r.Context())
 			if err != nil {
@@ -142,7 +142,7 @@ func RegisterRoutes(r chi.Router, svc *Service, bearerAuth func(http.Handler) ht
 	})
 
 	r.Route("/api/v1/groups", func(r chi.Router) {
-		r.Use(bearerAuth)
+		r.Use(protectedAuth)
 		r.With(RequirePermission(repo, "groups", "read")).Get("/", func(w http.ResponseWriter, r *http.Request) {
 			out, err := svc.ListGroups(r.Context())
 			if err != nil {
@@ -256,7 +256,7 @@ func RegisterRoutes(r chi.Router, svc *Service, bearerAuth func(http.Handler) ht
 	})
 
 	r.Route("/api/v1/users/{userID}/groups", func(r chi.Router) {
-		r.Use(bearerAuth)
+		r.Use(protectedAuth)
 		r.With(RequirePermission(repo, "groups", "read")).Get("/", func(w http.ResponseWriter, r *http.Request) {
 			userID, err := uuid.Parse(chi.URLParam(r, "userID"))
 			if err != nil {
@@ -309,7 +309,7 @@ func RegisterRoutes(r chi.Router, svc *Service, bearerAuth func(http.Handler) ht
 	})
 
 	r.Route("/api/v1/users/{userID}/roles", func(r chi.Router) {
-		r.Use(bearerAuth)
+		r.Use(protectedAuth)
 		r.With(RequirePermission(repo, "roles", "read")).Get("/", func(w http.ResponseWriter, r *http.Request) {
 			userID, err := uuid.Parse(chi.URLParam(r, "userID"))
 			if err != nil {

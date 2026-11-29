@@ -25,5 +25,5 @@ type Repository interface {
 	RevokeRefreshTokensByUser(ctx context.Context, userID uuid.UUID) error
 	RevokeForLogout(ctx context.Context, userID uuid.UUID, sessionHash string) error
 	GetConsent(ctx context.Context, userID uuid.UUID, clientID string) (UserConsent, error)
-	SaveConsent(ctx context.Context, c UserConsent) error
+	GrantRequestConsent(ctx context.Context, requestHash, sessionHash string, userID uuid.UUID) error
 }

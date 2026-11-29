@@ -6,6 +6,7 @@ import i18n from '../i18n'
 import DashboardView from './DashboardView.vue'
 import LoginView from './LoginView.vue'
 import api from '../api'
+import { useAuthStore } from '../stores/auth'
 
 vi.mock('../api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
@@ -23,7 +24,9 @@ async function mountPage(component, path = '/') {
   })
   await router.push(path)
   await router.isReady()
-  return mount(component, { global: { plugins: [createPinia(), router, i18n] } })
+  const pinia=createPinia()
+  useAuthStore(pinia).permissions=['users:read','roles:read','oauth_clients:read','ldap:read']
+  return mount(component, { global: { plugins: [pinia, router, i18n] } })
 }
 
 describe('критические страницы', () => {

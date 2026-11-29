@@ -1,10 +1,12 @@
 <script setup>
 import { onMounted, ref } from 'vue'
+import { useAuthStore } from '../stores/auth'
 import api, { apiError } from '../api'
 import { useI18n } from 'vue-i18n'
 
 const clients = ref([])
 const { t } = useI18n()
+const auth = useAuthStore()
 const error = ref('')
 const newSecret = ref(null) // {client_id, secret} shown once after create
 const formOpen = ref(false)
@@ -102,7 +104,7 @@ async function remove(c) {
 <template>
   <div class="d-flex justify-content-between align-items-center mb-3">
     <h3 class="mb-0">{{ $t('clients.title') }}</h3>
-    <button class="btn btn-primary btn-sm" @click="openCreate">{{ $t('clients.create') }}</button>
+    <button class="btn btn-primary btn-sm" v-if="auth.can('oauth_clients:create')" @click="openCreate">{{ $t('clients.create') }}</button>
   </div>
   <div v-if="error" class="alert alert-danger py-2">{{ error }}</div>
 
@@ -173,8 +175,8 @@ async function remove(c) {
         <td><span class="badge bg-light text-dark">{{ c.skip_consent ? $t('clients.skipped') : $t('clients.required') }}</span></td>
         <td><span class="badge" :class="c.enabled ? 'bg-success' : 'bg-secondary'">{{ c.enabled ? $t('common.yes') : $t('common.no') }}</span></td>
         <td class="text-end">
-          <button class="btn btn-outline-secondary btn-sm me-1" @click="openEdit(c)">{{ $t('common.edit') }}</button>
-          <button class="btn btn-outline-danger btn-sm" @click="remove(c)">{{ $t('common.delete') }}</button>
+          <button class="btn btn-outline-secondary btn-sm me-1" v-if="auth.can('oauth_clients:update')" @click="openEdit(c)">{{ $t('common.edit') }}</button>
+          <button class="btn btn-outline-danger btn-sm" v-if="auth.can('oauth_clients:delete')" @click="remove(c)">{{ $t('common.delete') }}</button>
         </td>
       </tr>
     </tbody>

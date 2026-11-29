@@ -12,6 +12,7 @@ type LoginLimiter interface {
 }
 
 var ErrLoginLimiterUnavailable = errors.New("login limiter unavailable")
+var ErrLoginLocked = errors.New("login budget exhausted")
 
 // Независимые бюджеты не позволяют перебору пароля исчерпать бюджет MFA.
 // Отклонённые запросы не продлевают период восстановления token bucket.
@@ -30,7 +31,7 @@ func (s *Service) limitLogin(ctx context.Context, username string, mfa bool) err
 		limiter = s.mfaLimiter
 	}
 	if limiter == nil {
-		return nil
+		return ErrLoginLimiterUnavailable
 	}
 	allowed, err := limiter.Allow(ctx, "login-account:"+stage+":"+username)
 	if err != nil {

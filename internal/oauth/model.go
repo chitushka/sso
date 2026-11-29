@@ -34,6 +34,7 @@ type UserConsent struct {
 	GrantedAt time.Time `json:"granted_at"`
 }
 type RefreshToken struct {
+	AuthTime    time.Time
 	ID          uuid.UUID
 	TokenHash   string
 	FamilyID    uuid.UUID
@@ -47,6 +48,7 @@ type RefreshToken struct {
 	AuthVersion int64
 }
 type AuthorizationCode struct {
+	AuthTime            time.Time
 	ClientInstanceID    uuid.UUID
 	ID                  uuid.UUID
 	CodeHash            string
@@ -79,6 +81,7 @@ type GrantExchange struct {
 // Браузеру передаётся только случайный одноразовый идентификатор, а не исходные
 // OAuth-параметры, поэтому их нельзя подменить между входом и согласием.
 type AuthorizationRequest struct {
+	ClientInstanceID    uuid.UUID
 	RequestHash         string
 	ResponseType        string
 	ClientID            string

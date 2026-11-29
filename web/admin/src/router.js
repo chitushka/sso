@@ -24,13 +24,13 @@ const router = createRouter({
     { path: '/reset-password', component: ResetPasswordView, meta: { public: true } },
     { path: '/verify-email', component: VerifyEmailView, meta: { public: true } },
     { path: '/', component: DashboardView },
-    { path: '/users', component: UsersView },
-    { path: '/roles', component: RolesView },
-    { path: '/groups', component: GroupsView },
-    { path: '/clients', component: ClientsView },
-    { path: '/ldap', component: LdapView },
-    { path: '/identity-providers', component: IdentityProvidersView },
-    { path: '/audit', component: AuditView },
+    { path: '/users', component: UsersView, meta: { permission: 'users:read' } },
+    { path: '/roles', component: RolesView, meta: { permission: 'roles:read' } },
+    { path: '/groups', component: GroupsView, meta: { permission: 'groups:read' } },
+    { path: '/clients', component: ClientsView, meta: { permission: 'oauth_clients:read' } },
+    { path: '/ldap', component: LdapView, meta: { permission: 'ldap:read' } },
+    { path: '/identity-providers', component: IdentityProvidersView, meta: { permission: 'identity_providers:read' } },
+    { path: '/audit', component: AuditView, meta: { permission: 'audit:read' } },
     { path: '/account', component: AccountView }
   ]
 })
@@ -39,9 +39,10 @@ router.beforeEach(async (to) => {
 	if (to.meta.public) return
 	const auth = useAuthStore()
 	await auth.restore()
-  if (!to.meta.public && !auth.isAuthenticated) {
+  if (!auth.isAuthenticated) {
     return { path: '/login', query: { continue: to.fullPath } }
   }
+  if (to.meta.permission && !auth.can(to.meta.permission)) return {path:'/account'}
 })
 
 export default router

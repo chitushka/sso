@@ -3,6 +3,7 @@ package account
 import (
 	"context"
 	"errors"
+	"github.com/chitushka/sso/internal/audit"
 	"time"
 
 	"github.com/chitushka/sso/internal/storage"
@@ -11,10 +12,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type PostgresTokenRepository struct{ pool *pgxpool.Pool }
+type PostgresTokenRepository struct{ pool *audit.Database }
 
 func NewPostgresTokenRepository(pool *pgxpool.Pool) *PostgresTokenRepository {
-	return &PostgresTokenRepository{pool: pool}
+	return &PostgresTokenRepository{pool: audit.NewDatabase(pool)}
 }
 func (r *PostgresTokenRepository) CreatePasswordReset(ctx context.Context, owner CredentialOwner, tokenHash string, expiresAt time.Time) error {
 	tx, err := r.pool.Begin(ctx)
@@ -38,10 +39,10 @@ func (r *PostgresTokenRepository) CreatePasswordReset(ctx context.Context, owner
 	return tx.Commit(ctx)
 }
 
-type PostgresRecoveryCodeRepository struct{ pool *pgxpool.Pool }
+type PostgresRecoveryCodeRepository struct{ pool *audit.Database }
 
 func NewPostgresRecoveryCodeRepository(pool *pgxpool.Pool) *PostgresRecoveryCodeRepository {
-	return &PostgresRecoveryCodeRepository{pool: pool}
+	return &PostgresRecoveryCodeRepository{pool: audit.NewDatabase(pool)}
 }
 func (r *PostgresRecoveryCodeRepository) Consume(ctx context.Context, userID uuid.UUID, codeHash string) (bool, error) {
 	tag, err := r.pool.Exec(ctx, `UPDATE mfa_recovery_codes SET used_at=now() WHERE user_id=$1 AND code_hash=$2 AND used_at IS NULL`, userID, codeHash)

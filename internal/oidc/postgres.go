@@ -3,6 +3,7 @@ package oidc
 import (
 	"context"
 	"errors"
+	"github.com/chitushka/sso/internal/audit"
 	"time"
 
 	"github.com/chitushka/sso/internal/secrets"
@@ -13,12 +14,12 @@ import (
 )
 
 type PostgresKeyStore struct {
-	pool      *pgxpool.Pool
+	pool      *audit.Database
 	encryptor secrets.Encryptor
 }
 
 func NewPostgresKeyStore(pool *pgxpool.Pool, encryptor secrets.Encryptor) *PostgresKeyStore {
-	return &PostgresKeyStore{pool: pool, encryptor: encryptor}
+	return &PostgresKeyStore{pool: audit.NewDatabase(pool), encryptor: encryptor}
 }
 func (s *PostgresKeyStore) scanKey(row pgx.Row) (SigningKey, error) {
 	var k SigningKey

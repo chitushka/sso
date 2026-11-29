@@ -23,9 +23,7 @@ func TestWriteEnrichesEventFromRequestContext(t *testing.T) {
 	repo := &recordingRepository{}
 	ctx := WithRequestContext(context.Background(), actorUserID, "192.0.2.10", "audit-test")
 
-	if err := Write(ctx, repo, Event{Action: "role_created"}); err != nil {
-		t.Fatalf("write event: %v", err)
-	}
+	Telemetry(ctx, repo, Event{Action: "role_created"})
 
 	if repo.event.ActorUserID == nil || *repo.event.ActorUserID != actorUserID {
 		t.Fatalf("unexpected actor: %v", repo.event.ActorUserID)
@@ -45,15 +43,12 @@ func TestWritePreservesExplicitMetadataAndIgnoresTelemetryError(t *testing.T) {
 	repo := &recordingRepository{err: wantErr}
 	ctx := WithRequestContext(context.Background(), requestActor, "192.0.2.10", "request-agent")
 
-	err := Write(ctx, repo, Event{
+	Telemetry(ctx, repo, Event{
 		ActorUserID: &explicitActor,
 		IP:          "198.51.100.20",
 		UserAgent:   "explicit-agent",
 	})
 
-	if err != nil {
-		t.Fatalf("ошибка best-effort телеметрии не должна влиять на операцию: %v", err)
-	}
 	if repo.event.ActorUserID == nil || *repo.event.ActorUserID != explicitActor || repo.event.IP != "198.51.100.20" || repo.event.UserAgent != "explicit-agent" {
 		t.Fatalf("explicit metadata was overwritten: %+v", repo.event)
 	}

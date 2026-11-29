@@ -62,115 +62,24 @@ func (memHasher) Verify(p, h string) (bool, error) {
 	return h == "hash:"+p, nil
 }
 
-type memTokens struct{}
-
-func (memTokens) Issue(_ context.Context, _ users.User) (string, time.Time, error) {
-	return "jwt", time.Now().Add(15 * time.Minute), nil
-}
-func (memTokens) IssueOAuthAccessToken(_ context.Context, _ users.User, _, _ string, _ uuid.UUID) (string, time.Time, error) {
-	return "jwt", time.Now().Add(15 * time.Minute), nil
-}
-func (memTokens) IssueClientCredentialsToken(_ context.Context, _ users.User, _, _ string) (string, time.Time, error) {
-	return "jwt", time.Now().Add(15 * time.Minute), nil
-}
-
-type memAttempts struct {
-	attempts map[string]int
-	locked   map[string]time.Time
-}
-
-func newMemAttempts() *memAttempts {
-	return &memAttempts{attempts: map[string]int{}, locked: map[string]time.Time{}}
-}
-func (m *memAttempts) key(u, ip string) string { return u + "|" + ip }
-func (m *memAttempts) Status(_ context.Context, u, ip string) (LoginAttemptStatus, error) {
-	st := LoginAttemptStatus{Attempts: m.attempts[m.key(u, ip)]}
-	if t, ok := m.locked[m.key(u, ip)]; ok {
-		st.LockedUntil = &t
-	}
-	return st, nil
-}
-func (m *memAttempts) Fail(_ context.Context, u, ip string) (int, error) {
-	m.attempts[m.key(u, ip)]++
-	return m.attempts[m.key(u, ip)], nil
-}
-func (m *memAttempts) Lock(_ context.Context, u, ip string, until time.Time) error {
-	m.locked[m.key(u, ip)] = until
-	return nil
-}
-func (m *memAttempts) Reset(_ context.Context, u, ip string) error {
-	delete(m.attempts, m.key(u, ip))
-	delete(m.locked, m.key(u, ip))
-	return nil
-}
-
-func newLockoutService(attempts *memAttempts, aud *memAudit) *Service {
+func newTestService(aud *memAudit) *Service {
 	hash := "hash:correct-password"
 	u := users.User{ID: uuid.New(), Username: "alice", Status: users.StatusActive, Source: users.SourceLocal, PasswordHash: &hash}
-	return NewService(&memUsers{u: u}, memSessions{}, aud, memHasher{}, memTokens{}, time.Hour).WithLockout(attempts)
-}
-
-func TestLoginLocksAfterMaxFailures(t *testing.T) {
-	attempts := newMemAttempts()
-	aud := &memAudit{}
-	svc := newLockoutService(attempts, aud)
-	in := LoginInput{Username: "alice", Password: "wrong", IP: "1.2.3.4"}
-	for i := 0; i < maxAttempts; i++ {
-		if _, err := svc.Login(context.Background(), in); !errors.Is(err, ErrInvalidCredentials) {
-			t.Fatalf("attempt %d: want ErrInvalidCredentials, got %v", i+1, err)
-		}
+	svc, err := NewService(&memUsers{u: u}, memSessions{}, aud, memHasher{}, time.Hour, LoginSecurity{MFA: fakeMFAVerifier{valid: "123456"}, Pending: newMemMFALogins(), PasswordLimiter: newLoginBudget(100), MFALimiter: newLoginBudget(100)})
+	if err != nil {
+		panic(err)
 	}
-	// Now locked: even the correct password must be rejected.
-	if _, err := svc.Login(context.Background(), LoginInput{Username: "alice", Password: "correct-password", IP: "1.2.3.4"}); !errors.Is(err, ErrLoginLocked) {
-		t.Fatalf("want ErrLoginLocked, got %v", err)
-	}
-	locked := false
-	for _, a := range aud.actions {
-		if a == "login_locked" {
-			locked = true
-		}
-	}
-	if !locked {
-		t.Fatal("expected login_locked audit event")
-	}
+	return svc
 }
 
 func TestLoginRejectsEmptyPassword(t *testing.T) {
-	attempts := newMemAttempts()
-	svc := newLockoutService(attempts, &memAudit{})
-	// An empty password must never authenticate, even for an existing user, and
-	// must count as a failed attempt (defends against LDAP unauthenticated bind).
-	if _, err := svc.Login(context.Background(), LoginInput{Username: "alice", Password: "", IP: "1.2.3.4"}); !errors.Is(err, ErrInvalidCredentials) {
-		t.Fatalf("want ErrInvalidCredentials for empty password, got %v", err)
+	aud := &memAudit{}
+	svc := newTestService(aud)
+	if _, err := svc.Login(context.Background(), LoginInput{Username: "ALICE"}); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatal(err)
 	}
-	if attempts.attempts["alice|1.2.3.4"] != 1 {
-		t.Fatalf("empty password must register a failed attempt, got %d", attempts.attempts["alice|1.2.3.4"])
-	}
-}
-
-func TestLoginFromDifferentIPNotLocked(t *testing.T) {
-	attempts := newMemAttempts()
-	svc := newLockoutService(attempts, &memAudit{})
-	in := LoginInput{Username: "alice", Password: "wrong", IP: "1.2.3.4"}
-	for i := 0; i < maxAttempts; i++ {
-		_, _ = svc.Login(context.Background(), in)
-	}
-	if _, err := svc.Login(context.Background(), LoginInput{Username: "alice", Password: "correct-password", IP: "5.6.7.8"}); err != nil {
-		t.Fatalf("different IP must not be locked, got %v", err)
-	}
-}
-
-func TestSuccessfulLoginResetsCounter(t *testing.T) {
-	attempts := newMemAttempts()
-	svc := newLockoutService(attempts, &memAudit{})
-	for i := 0; i < maxAttempts-1; i++ {
-		_, _ = svc.Login(context.Background(), LoginInput{Username: "alice", Password: "wrong", IP: "1.2.3.4"})
-	}
-	if _, err := svc.Login(context.Background(), LoginInput{Username: "alice", Password: "correct-password", IP: "1.2.3.4"}); err != nil {
-		t.Fatalf("login: %v", err)
-	}
-	if attempts.attempts["alice|1.2.3.4"] != 0 {
-		t.Fatal("counter must be reset after successful login")
+	if len(aud.events) != 1 || aud.events[0].TargetID != "alice" {
+		t.Fatal("неверная атрибуция неудачного входа")
 	}
 }
 
@@ -198,11 +107,11 @@ func (r *memMFALogins) FindMFALogin(_ context.Context, hash string) (MFALogin, e
 func TestMFALoginFlow(t *testing.T) {
 	hash := "hash:correct-password"
 	u := users.User{ID: uuid.New(), Username: "alice", Status: users.StatusActive, Source: users.SourceLocal, PasswordHash: &hash, MFAEnabled: true}
-	issuer := memTokens{}
 	mfaTokens := newMemMFALogins()
-	svc := NewService(&memUsers{u: u}, memSessions{}, &memAudit{}, memHasher{}, issuer, time.Hour).
-		WithLockout(newMemAttempts()).
-		WithMFA(fakeMFAVerifier{valid: "123456"}, mfaTokens)
+	svc, err := NewService(&memUsers{u: u}, memSessions{}, &memAudit{}, memHasher{}, time.Hour, LoginSecurity{MFA: fakeMFAVerifier{valid: "123456"}, Pending: mfaTokens, PasswordLimiter: newLoginBudget(10), MFALimiter: newLoginBudget(5)})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	res, err := svc.Login(context.Background(), LoginInput{Username: "alice", Password: "correct-password", IP: "1.2.3.4"})
 	if err != nil {
@@ -211,7 +120,7 @@ func TestMFALoginFlow(t *testing.T) {
 	if !res.MFARequired || res.MFAToken == "" {
 		t.Fatalf("expected mfa_required, got %+v", res)
 	}
-	if res.SessionToken != "" || res.AccessToken != "" {
+	if res.SessionToken != "" {
 		t.Fatal("no session may be issued before the second factor")
 	}
 	if pending, err := mfaTokens.FindMFALogin(context.Background(), HashSessionToken(res.MFAToken)); err != nil || pending.UserID != u.ID {
@@ -226,31 +135,38 @@ func TestMFALoginFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("complete mfa: %v", err)
 	}
-	if final.AccessToken == "" || final.SessionToken == "" {
+	if final.SessionToken == "" {
 		t.Fatalf("expected full session after second factor, got %+v", final)
 	}
 	// A regular access token must not work as an mfa token.
-	if _, err := svc.CompleteMFALogin(context.Background(), final.AccessToken, "123456", LoginInput{IP: "1.2.3.4"}); err == nil {
+	if _, err := svc.CompleteMFALogin(context.Background(), final.SessionToken, "123456", LoginInput{IP: "1.2.3.4"}); err == nil {
 		t.Fatal("access token must not be accepted as mfa token")
 	}
 }
 
-func TestLockDurationGrowsAndCaps(t *testing.T) {
-	if d := lockDuration(maxAttempts); d != baseLock {
-		t.Fatalf("first lock: want %v, got %v", baseLock, d)
+func TestLoginRequiresCompleteSecurity(t *testing.T) {
+	good := newTestService(&memAudit{})
+	security := LoginSecurity{MFA: good.mfa, Pending: good.pending, PasswordLimiter: good.passwordLimiter, MFALimiter: good.mfaLimiter}
+	var typedNil *memMFALogins
+	brokenTyped := security
+	brokenTyped.Pending = typedNil
+	if svc, err := NewService(good.users, good.sessions, good.audit, good.passwords, time.Hour, brokenTyped); err == nil || svc != nil {
+		t.Fatal("типизированный nil принят обязательным портом")
 	}
-	if d := lockDuration(maxAttempts + 1); d != 2*baseLock {
-		t.Fatalf("second lock: want %v, got %v", 2*baseLock, d)
-	}
-	if d := lockDuration(maxAttempts + 100); d != maxLock {
-		t.Fatalf("lock must cap at %v, got %v", maxLock, d)
-	}
-}
-
-func TestMFALoginRequiresPendingRepository(t *testing.T) {
-	svc := newLockoutService(newMemAttempts(), &memAudit{})
-	svc.users.(*memUsers).u.MFAEnabled = true
-	if result, err := svc.Login(context.Background(), LoginInput{Username: "alice", Password: "correct-password"}); err == nil || result.SessionToken != "" || result.AccessToken != "" {
-		t.Fatal("вход выдал полномочия без обязательной конфигурации MFA")
+	for _, field := range []string{"mfa", "pending", "password", "mfa_budget"} {
+		broken := security
+		switch field {
+		case "mfa":
+			broken.MFA = nil
+		case "pending":
+			broken.Pending = nil
+		case "password":
+			broken.PasswordLimiter = nil
+		case "mfa_budget":
+			broken.MFALimiter = nil
+		}
+		if svc, err := NewService(good.users, good.sessions, good.audit, good.passwords, time.Hour, broken); err == nil || svc != nil {
+			t.Fatalf("неполная защита принята: %s", field)
+		}
 	}
 }

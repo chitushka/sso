@@ -486,7 +486,7 @@ func concurrentBrokerResolution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claims := broker.IdentityClaims{Subject: "same-subject", Email: "concurrent-broker@example.org", EmailVerified: true, Username: "concurrent-broker"}
+	claims := broker.IdentityClaims{StartedAt: time.Now(), Subject: "same-subject", Email: "concurrent-broker@example.org", EmailVerified: true, Username: "concurrent-broker"}
 	if _, err := repo.ResolveIdentity(ctx, provider, broker.IdentityClaims{Subject: "no-email"}); !errors.Is(err, broker.ErrVerifiedEmailRequired) {
 		t.Fatalf("JIT без подтверждённого email не отклонён: %v", err)
 	}
@@ -524,7 +524,7 @@ func concurrentBrokerResolution(t *testing.T) {
 
 	stateHash := bytes.Repeat([]byte{0x42}, 32)
 	if err := repo.CreateLoginState(ctx, broker.LoginState{
-		StateHash: stateHash, ProviderCode: provider.Code, ContinueURL: "/users", ExpiresAt: time.Now().Add(time.Minute),
+		ProviderID: provider.ID, NonceHash: bytes.Repeat([]byte{1}, 32), StateHash: stateHash, ProviderCode: provider.Code, ContinueURL: "/users", ExpiresAt: time.Now().Add(time.Minute),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -555,7 +555,7 @@ func concurrentBrokerResolution(t *testing.T) {
 
 	expiredHash := bytes.Repeat([]byte{0x43}, 32)
 	if err := repo.CreateLoginState(ctx, broker.LoginState{
-		StateHash: expiredHash, ProviderCode: provider.Code, ContinueURL: "/users", ExpiresAt: time.Now().Add(-time.Minute),
+		ProviderID: provider.ID, NonceHash: bytes.Repeat([]byte{1}, 32), StateHash: expiredHash, ProviderCode: provider.Code, ContinueURL: "/users", ExpiresAt: time.Now().Add(-time.Minute),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -566,7 +566,7 @@ func concurrentBrokerResolution(t *testing.T) {
 	rawCrossBrowserState := "cross-browser-state"
 	crossBrowserHash := sha256.Sum256([]byte(rawCrossBrowserState))
 	if err := repo.CreateLoginState(ctx, broker.LoginState{
-		StateHash: crossBrowserHash[:], ProviderCode: provider.Code, ContinueURL: "/users", ExpiresAt: time.Now().Add(time.Minute),
+		ProviderID: provider.ID, NonceHash: bytes.Repeat([]byte{1}, 32), StateHash: crossBrowserHash[:], ProviderCode: provider.Code, ContinueURL: "/users", ExpiresAt: time.Now().Add(time.Minute),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -728,7 +728,7 @@ func administrativeCRUDEndToEnd(t *testing.T, credential string) {
 	identityBody := map[string]any{
 		"code": "corporate", "name": "Corporate", "type": "oidc", "client_id": "corporate-client",
 		"client_secret": "corporate-secret", "authorize_url": "https://idp.example.org/authorize",
-		"token_url": "https://idp.example.org/token", "userinfo_url": "https://idp.example.org/userinfo",
+		"token_url": "https://idp.example.org/token", "userinfo_url": "https://idp.example.org/userinfo", "issuer": "https://idp.example.org", "jwks_url": "https://idp.example.org/jwks",
 		"scopes": "openid profile email", "enabled": true,
 	}
 	if resp := doJSON(t, http.MethodPost, "/api/v1/identity-providers", credential, identityBody, &identityProvider); resp.StatusCode != http.StatusCreated || identityProvider.ID == "" {
@@ -815,7 +815,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 	var providerID uuid.UUID
 	err = pool.QueryRow(context.Background(), `INSERT INTO ldap_providers
-		(name,host,bind_dn,bind_password,base_dn) VALUES('test','ldap','cn=x',$1,'dc=example') RETURNING id`, bindPassword).Scan(&providerID)
+		(name,host,bind_dn,bind_password,base_dn,enabled) VALUES('test','ldap','cn=x',$1,'dc=example',false) RETURNING id`, bindPassword).Scan(&providerID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -892,7 +892,18 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("create client: %d %+v", createClientResp.StatusCode, created)
 	}
 
-	consentBody, err := json.Marshal(map[string]string{"client_id": "test-app", "scope": "openid profile"})
+	authorizationResponse, err := client.Get(server.URL + "/oauth2/authorize?" + url.Values{"response_type": {"code"}, "client_id": {"test-app"}, "redirect_uri": {"https://client.example/cb"}, "scope": {"openid profile"}}.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorizationResponse.Body.Close()
+	interaction, _ := url.Parse(authorizationResponse.Header.Get("Location"))
+	resumeConsent, _ := url.Parse(interaction.Query().Get("continue"))
+	consentRequest := resumeConsent.Query().Get("request")
+	if consentRequest == "" {
+		t.Fatal("не создан серверный контекст consent")
+	}
+	consentBody, err := json.Marshal(map[string]string{"request": consentRequest, "decision": "allow"})
 	if err != nil {
 		t.Fatal(err)
 	}

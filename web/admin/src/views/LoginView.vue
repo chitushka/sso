@@ -14,7 +14,8 @@ const username = ref('')
 const password = ref('')
 const error = ref('')
 const busy = ref(false)
-const mfaToken = ref('') // Непустое значение включает шаг второго фактора.
+const mfaToken = ref('')
+const mfaRequired = ref(route.query.mfa === '1')
 const code = ref('')
 const providers = ref([])
 
@@ -34,8 +35,9 @@ function brokerURL(p) {
   return `/oauth2/broker/${p.code}/login?continue=${encodeURIComponent(String(route.query.continue || '/'))}`
 }
 
-function finish(data) {
+async function finish(data) {
   auth.user = data.user
+  await auth.loadPermissions()
   auth.restored = true
   const target = String(route.query.continue || '/')
   // Для внешнего OAuth authorize нужен полный переход, чтобы cookie сессии
@@ -53,9 +55,11 @@ async function submit() {
   try {
     const { data } = await api.post('/api/v1/auth/login', { username: username.value, password: password.value })
     if (data.mfa_required) {
+      password.value = ''
       mfaToken.value = data.mfa_token
+      mfaRequired.value = true
     } else {
-      finish(data)
+      await finish(data)
     }
   } catch (e) {
     error.value = e.response?.status === 429 ? t('login.tooMany') : apiError(e)
@@ -68,17 +72,22 @@ async function submitCode() {
   error.value = ''
   busy.value = true
   try {
-    const { data } = await api.post('/api/v1/auth/mfa/verify', { mfa_token: mfaToken.value, code: code.value })
-    finish(data)
+    const { data } = await api.post('/api/v1/auth/mfa/verify', { mfa_token: mfaToken.value, code: code.value }, { skipAuthRedirect: true })
+    await finish(data)
   } catch (e) {
     if (e.response?.status === 429) {
       error.value = t('login.tooMany')
-    } else if (e.response?.status === 401 && apiError(e).includes('mfa token')) {
+    } else if (e.response?.data?.error === 'mfa_context_expired') {
       error.value = t('login.expired')
       mfaToken.value = ''
+      mfaRequired.value = false
+      router.replace({ path: '/login', query: { continue: route.query.continue } })
+      password.value = ''
       code.value = ''
-    } else {
+    } else if (e.response?.data?.error === 'invalid_mfa_code') {
       error.value = t('login.invalidCode')
+    } else {
+      error.value = apiError(e)
     }
   } finally {
     busy.value = false
@@ -94,7 +103,7 @@ async function submitCode() {
           <h4 class="card-title mb-3 text-center">{{ $t('login.title') }}</h4>
           <div v-if="error" class="alert alert-danger py-2">{{ error }}</div>
 
-          <form v-if="!mfaToken" @submit.prevent="submit">
+          <form v-if="!mfaRequired" @submit.prevent="submit">
             <div class="mb-3">
               <label class="form-label">{{ $t('common.username') }}</label>
               <input v-model="username" class="form-control" autocomplete="username" required autofocus />
@@ -121,7 +130,7 @@ async function submitCode() {
               <input v-model="code" class="form-control text-center" placeholder="123456" autocomplete="one-time-code" required autofocus />
             </div>
             <button class="btn btn-primary w-100" :disabled="busy">{{ $t('login.verify') }}</button>
-            <button type="button" class="btn btn-link w-100 mt-1" @click="mfaToken = ''; code = ''">{{ $t('login.back') }}</button>
+            <button type="button" class="btn btn-link w-100 mt-1" @click="mfaRequired = false; mfaToken = ''; code = ''">{{ $t('login.back') }}</button>
           </form>
         </div>
       </div>

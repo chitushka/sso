@@ -1,10 +1,12 @@
 <script setup>
 import { onMounted, ref } from 'vue'
+import { useAuthStore } from '../stores/auth'
 import api, { apiError } from '../api'
 import { useI18n } from 'vue-i18n'
 
 const rolesList = ref([])
 const { t } = useI18n()
+const auth = useAuthStore()
 const permissions = ref([])
 const error = ref('')
 const creating = ref(false)
@@ -16,7 +18,7 @@ const rolePerms = ref([])
 
 async function load() {
   try {
-    const [r, p] = await Promise.all([api.get('/api/v1/roles'), api.get('/api/v1/permissions')])
+    const [r, p] = await Promise.all([api.get('/api/v1/roles'), auth.can('permissions:read') ? api.get('/api/v1/permissions').catch(() => ({data:[]})) : Promise.resolve({data:[]})])
     rolesList.value = r.data
     permissions.value = p.data
   } catch (e) {
@@ -91,7 +93,7 @@ async function togglePerm(roleId, perm, assigned) {
 <template>
   <div class="d-flex justify-content-between align-items-center mb-3">
     <h3 class="mb-0">{{ $t('roles.title') }}</h3>
-    <button class="btn btn-primary btn-sm" @click="creating = !creating">{{ $t('roles.create') }}</button>
+    <button class="btn btn-primary btn-sm" v-if="auth.can('roles:create')" @click="creating = !creating">{{ $t('roles.create') }}</button>
   </div>
   <div v-if="error" class="alert alert-danger py-2">{{ error }}</div>
 
@@ -123,12 +125,12 @@ async function togglePerm(roleId, perm, assigned) {
             <td>{{ r.name }}</td>
             <td class="text-muted">{{ r.description }}</td>
             <td class="text-end">
-              <button class="btn btn-outline-primary btn-sm me-1" @click="openPerms(r)">{{ $t('roles.permissions') }}</button>
-              <button class="btn btn-outline-secondary btn-sm me-1" @click="startEdit(r)">{{ $t('common.edit') }}</button>
+              <button class="btn btn-outline-primary btn-sm me-1" v-if="auth.can('permissions:read')" @click="openPerms(r)">{{ $t('roles.permissions') }}</button>
+              <button class="btn btn-outline-secondary btn-sm me-1" v-if="auth.can('roles:update')" @click="startEdit(r)">{{ $t('common.edit') }}</button>
               <button
                 class="btn btn-outline-danger btn-sm"
                 :disabled="r.code === 'admin' || r.code === 'user'"
-                @click="removeRole(r)"
+                v-if="auth.can('roles:delete')" @click="removeRole(r)"
               >
                 {{ $t('common.delete') }}
               </button>
@@ -144,7 +146,7 @@ async function togglePerm(roleId, perm, assigned) {
                   type="checkbox"
                   :id="r.id + p.id"
                   :checked="rolePerms.includes(p.id)"
-                  @change="togglePerm(r.id, p, rolePerms.includes(p.id))"
+                  :disabled="!auth.can('permissions:assign')" @change="togglePerm(r.id, p, rolePerms.includes(p.id))"
                 />
                 <label class="form-check-label" :for="r.id + p.id"><code>{{ p.code }}</code></label>
               </div>

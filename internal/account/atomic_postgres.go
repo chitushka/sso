@@ -3,6 +3,7 @@ package account
 import (
 	"context"
 	"errors"
+	"github.com/chitushka/sso/internal/audit"
 	"time"
 
 	"github.com/chitushka/sso/internal/storage"
@@ -138,6 +139,9 @@ func consumeCredential(ctx context.Context, tx pgx.Tx, purpose, tokenHash string
 	}
 	if (status != "active" && status != "pending") || (purpose == PurposePasswordReset && (status != "active" || source != "local")) {
 		return uuid.Nil, storage.ErrNotFound
+	}
+	if err := audit.SetActor(ctx, tx, userID); err != nil {
+		return uuid.Nil, err
 	}
 	tag, err := tx.Exec(ctx, `UPDATE one_time_tokens SET used_at=clock_timestamp()
 		WHERE user_id=$1 AND purpose=$2 AND token_hash=$3 AND email=$4 AND auth_version=$5

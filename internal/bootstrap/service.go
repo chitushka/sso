@@ -64,9 +64,9 @@ func (s *Service) CreateAdmin(ctx context.Context, in CreateAdminInput, ip, ua s
 	}
 	u, err := s.repo.CreateFirstAdmin(ctx, in.Username, in.Email, h)
 	if err != nil {
-		_ = s.audit.Write(ctx, audit.Event{Action: "bootstrap_failed", TargetType: "user", TargetID: in.Username, IP: ip, UserAgent: ua})
+		audit.Telemetry(ctx, s.audit, audit.Event{Action: "bootstrap_failed", TargetType: "user", TargetID: in.Username, IP: ip, UserAgent: ua})
 		return users.User{}, err
 	}
-	_ = s.audit.Write(ctx, audit.Event{ActorUserID: &u.ID, Action: "bootstrap_completed", TargetType: "user", TargetID: u.ID.String(), IP: ip, UserAgent: ua})
+	audit.Telemetry(ctx, s.audit, audit.Event{ActorUserID: &u.ID, Action: "bootstrap_completed", TargetType: "user", TargetID: u.ID.String(), IP: ip, UserAgent: ua})
 	return u, nil
 }

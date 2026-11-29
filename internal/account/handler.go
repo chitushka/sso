@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 )
 
-func RegisterRoutes(r chi.Router, svc *Service, authSvc *auth.Service, bearerAuth func(http.Handler) http.Handler) {
+func RegisterRoutes(r chi.Router, svc *Service, authSvc *auth.Service, protectedAuth func(http.Handler) http.Handler) {
 	r.Route("/api/v1/auth/password", func(r chi.Router) {
 		r.Post("/forgot", func(w http.ResponseWriter, req *http.Request) {
 			var body struct {
@@ -25,7 +25,7 @@ func RegisterRoutes(r chi.Router, svc *Service, authSvc *auth.Service, bearerAut
 			// Всегда 200: наличие учётной записи не должно быть наблюдаемым.
 			httpx.JSON(w, 200, map[string]string{"status": "ok"})
 		})
-		r.With(bearerAuth).Post("/change", func(w http.ResponseWriter, req *http.Request) {
+		r.With(protectedAuth).Post("/change", func(w http.ResponseWriter, req *http.Request) {
 			userID, ok := currentUser(w, req)
 			if !ok {
 				return
@@ -77,7 +77,7 @@ func RegisterRoutes(r chi.Router, svc *Service, authSvc *auth.Service, bearerAut
 			svc.ResendEmailVerification(req.Context(), body.Login)
 			httpx.JSON(w, 200, map[string]string{"status": "ok"})
 		})
-		r.With(bearerAuth).Post("/request", func(w http.ResponseWriter, req *http.Request) {
+		r.With(protectedAuth).Post("/request", func(w http.ResponseWriter, req *http.Request) {
 			userID, ok := currentUser(w, req)
 			if !ok {
 				return
@@ -105,7 +105,7 @@ func RegisterRoutes(r chi.Router, svc *Service, authSvc *auth.Service, bearerAut
 	})
 
 	r.Route("/api/v1/auth/mfa", func(r chi.Router) {
-		r.With(bearerAuth).Post("/enroll", func(w http.ResponseWriter, req *http.Request) {
+		r.With(protectedAuth).Post("/enroll", func(w http.ResponseWriter, req *http.Request) {
 			httpx.NoStore(w)
 			userID, ok := currentUser(w, req)
 			if !ok {
@@ -125,7 +125,7 @@ func RegisterRoutes(r chi.Router, svc *Service, authSvc *auth.Service, bearerAut
 			}
 			httpx.JSON(w, 200, out)
 		})
-		r.With(bearerAuth).Post("/activate", func(w http.ResponseWriter, req *http.Request) {
+		r.With(protectedAuth).Post("/activate", func(w http.ResponseWriter, req *http.Request) {
 			httpx.NoStore(w)
 			userID, ok := currentUser(w, req)
 			if !ok {
@@ -156,7 +156,7 @@ func RegisterRoutes(r chi.Router, svc *Service, authSvc *auth.Service, bearerAut
 			}
 			httpx.JSON(w, 200, map[string]any{"status": "mfa_enabled", "recovery_codes": codes})
 		})
-		r.With(bearerAuth).Post("/disable", func(w http.ResponseWriter, req *http.Request) {
+		r.With(protectedAuth).Post("/disable", func(w http.ResponseWriter, req *http.Request) {
 			userID, ok := currentUser(w, req)
 			if !ok {
 				return
@@ -191,6 +191,16 @@ func RegisterRoutes(r chi.Router, svc *Service, authSvc *auth.Service, bearerAut
 				httpx.Error(w, 400, "invalid json body")
 				return
 			}
+			if body.MFAToken == "" {
+				cookie, err := req.Cookie(auth.MFACookieName)
+				if err == nil {
+					if !auth.ValidRequestOrigin(req) {
+						httpx.Error(w, 403, "invalid origin")
+						return
+					}
+					body.MFAToken = cookie.Value
+				}
+			}
 			res, err := authSvc.CompleteMFALogin(req.Context(), body.MFAToken, body.Code, auth.LoginInput{IP: httpx.ClientIP(req), UserAgent: req.UserAgent()})
 			if err != nil {
 				switch {
@@ -201,9 +211,12 @@ func RegisterRoutes(r chi.Router, svc *Service, authSvc *auth.Service, bearerAut
 					w.Header().Set("Retry-After", "60")
 					httpx.Error(w, 503, "login temporarily unavailable")
 				case errors.Is(err, auth.ErrInvalidMFACode):
-					httpx.Error(w, 401, "invalid code")
+					httpx.Error(w, 401, "invalid_mfa_code")
+				case errors.Is(err, auth.ErrInvalidMFAContext), errors.Is(err, auth.ErrInvalidCredentials):
+					auth.ClearMFACookie(w, req)
+					httpx.Error(w, 401, "mfa_context_expired")
 				default:
-					httpx.Error(w, 401, "invalid mfa token")
+					httpx.Error(w, 503, "mfa_unavailable")
 				}
 				return
 			}
@@ -211,6 +224,7 @@ func RegisterRoutes(r chi.Router, svc *Service, authSvc *auth.Service, bearerAut
 				httpx.Error(w, 500, "login failed")
 				return
 			}
+			auth.ClearMFACookie(w, req)
 			httpx.JSON(w, 200, auth.BrowserLoginResult(res))
 		})
 	})
@@ -231,7 +245,7 @@ func mfaLimitError(w http.ResponseWriter, err error) bool {
 }
 
 func currentUser(w http.ResponseWriter, req *http.Request) (uuid.UUID, bool) {
-	claims := auth.ClaimsFromContext(req.Context())
+	claims := auth.IdentityFromContext(req.Context())
 	if claims == nil {
 		httpx.Error(w, 401, "unauthorized")
 		return uuid.Nil, false

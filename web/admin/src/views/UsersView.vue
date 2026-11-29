@@ -1,9 +1,17 @@
 <script setup>
 import { onMounted, ref } from 'vue'
+import { useAuthStore } from '../stores/auth'
 import api, { apiError } from '../api'
 import { useI18n } from 'vue-i18n'
 
+const auth = useAuthStore()
 const users = ref([])
+const loading = ref(false)
+const listFailed = ref(false)
+const page = ref(0)
+const pageSize = 50
+const hasNext = ref(false)
+const auxiliaryError = ref('')
 const { t } = useI18n()
 const roles = ref([])
 const groups = ref([])
@@ -16,24 +24,40 @@ const rolesFor = ref(null) // ID пользователя с открытой п
 const userRoles = ref([])
 const groupsFor = ref(null)
 const userGroups = ref([])
+const rolesLoading = ref(false)
+const groupsLoading = ref(false)
 
 async function load() {
+  loading.value=true; listFailed.value=false; error.value=''; auxiliaryError.value=''
   try {
-    const [u, r, g] = await Promise.all([api.get('/api/v1/users?limit=100'), api.get('/api/v1/roles'), api.get('/api/v1/groups')])
-    users.value = u.data
-    roles.value = r.data
-    groups.value = g.data
-  } catch (e) {
-    error.value = apiError(e)
-  }
+    const {data}=await api.get(`/api/v1/users?limit=${pageSize+1}&offset=${page.value*pageSize}`)
+    users.value=data.slice(0,pageSize);hasNext.value=data.length>pageSize
+  } catch(e) { listFailed.value=true;users.value=[];hasNext.value=false;error.value=apiError(e) }
+  finally { loading.value=false }
+  const additional=await Promise.allSettled([
+    auth.can('roles:read') ? api.get('/api/v1/roles') : Promise.resolve({data:[]}),
+    auth.can('groups:read') ? api.get('/api/v1/groups') : Promise.resolve({data:[]})
+  ])
+  roles.value=additional[0].status==='fulfilled' ? additional[0].value.data : []
+  groups.value=additional[1].status==='fulfilled' ? additional[1].value.data : []
+  if(additional.some(r=>r.status==='rejected')) auxiliaryError.value='Не удалось загрузить дополнительные роли или группы.'
 }
+async function turnPage(delta) {page.value+=delta; await load()}
 onMounted(load)
 
 async function openGroups(u) {
   groupsFor.value = groupsFor.value === u.id ? null : u.id
   if (groupsFor.value) {
-    const { data } = await api.get(`/api/v1/users/${u.id}/groups`)
-    userGroups.value = (data || []).map((g) => g.id)
+    userGroups.value = []
+    groupsLoading.value = true
+    try {
+      const { data } = await api.get(`/api/v1/users/${u.id}/groups`)
+      if (groupsFor.value === u.id) userGroups.value = (data || []).map((g) => g.id)
+    } catch (e) {
+      if (groupsFor.value === u.id) { groupsFor.value = null; error.value = apiError(e) }
+    } finally {
+      if (groupsFor.value === u.id || groupsFor.value === null) groupsLoading.value = false
+    }
   }
 }
 
@@ -94,8 +118,16 @@ async function removeUser(u) {
 async function openRoles(u) {
   rolesFor.value = rolesFor.value === u.id ? null : u.id
   if (rolesFor.value) {
-    const { data } = await api.get(`/api/v1/users/${u.id}/roles`)
-    userRoles.value = (data || []).map((r) => r.id)
+    userRoles.value = []
+    rolesLoading.value = true
+    try {
+      const { data } = await api.get(`/api/v1/users/${u.id}/roles`)
+      if (rolesFor.value === u.id) userRoles.value = (data || []).map((r) => r.id)
+    } catch (e) {
+      if (rolesFor.value === u.id) { rolesFor.value = null; error.value = apiError(e) }
+    } finally {
+      if (rolesFor.value === u.id || rolesFor.value === null) rolesLoading.value = false
+    }
   }
 }
 
@@ -118,7 +150,7 @@ async function toggleRole(userId, role, assigned) {
 <template>
   <div class="d-flex justify-content-between align-items-center mb-3">
     <h3 class="mb-0">{{ $t('users.title') }}</h3>
-    <button class="btn btn-primary btn-sm" @click="creating = !creating">{{ $t('users.create') }}</button>
+    <button v-if="auth.can('users:create')" class="btn btn-primary btn-sm" @click="creating = !creating">{{ $t('users.create') }}</button>
   </div>
   <div v-if="error" class="alert alert-danger py-2">{{ error }}</div>
 
@@ -140,7 +172,10 @@ async function toggleRole(userId, role, assigned) {
     </div>
   </form>
 
-  <table class="table table-hover align-middle">
+  <div v-if="auxiliaryError" class="alert alert-warning py-2">{{ auxiliaryError }}</div>
+  <p v-if="loading" role="status">Загрузка пользователей…</p>
+  <p v-else-if="!listFailed && !users.length">Пользователи не найдены.</p>
+  <table v-if="!loading && !listFailed" class="table table-hover align-middle">
     <thead>
       <tr><th>{{ $t('common.username') }}</th><th>{{ $t('common.email') }}</th><th>{{ $t('common.status') }}</th><th>{{ $t('common.source') }}</th><th>{{ $t('users.lastLogin') }}</th><th class="text-end">{{ $t('common.actions') }}</th></tr>
     </thead>
@@ -169,10 +204,10 @@ async function toggleRole(userId, role, assigned) {
             <td>{{ u.source }}</td>
             <td class="text-muted small">{{ u.last_login_at ? new Date(u.last_login_at).toLocaleString() : '—' }}</td>
             <td class="text-end">
-              <button class="btn btn-outline-primary btn-sm me-1" @click="openRoles(u)">{{ $t('users.roles') }}</button>
-              <button class="btn btn-outline-primary btn-sm me-1" @click="openGroups(u)">{{ $t('users.groups') }}</button>
-              <button class="btn btn-outline-secondary btn-sm me-1" @click="startEdit(u)">{{ $t('common.edit') }}</button>
-              <button class="btn btn-outline-danger btn-sm" @click="removeUser(u)">{{ $t('common.delete') }}</button>
+              <button class="btn btn-outline-primary btn-sm me-1" v-if="auth.can('roles:read')" @click="openRoles(u)">{{ $t('users.roles') }}</button>
+              <button class="btn btn-outline-primary btn-sm me-1" v-if="auth.can('groups:read')" @click="openGroups(u)">{{ $t('users.groups') }}</button>
+              <button class="btn btn-outline-secondary btn-sm me-1" v-if="auth.can('users:update')" @click="startEdit(u)">{{ $t('common.edit') }}</button>
+              <button class="btn btn-outline-danger btn-sm" v-if="auth.can('users:delete')" @click="removeUser(u)">{{ $t('common.delete') }}</button>
             </td>
           </template>
         </tr>
@@ -182,6 +217,7 @@ async function toggleRole(userId, role, assigned) {
               <div v-for="r in roles" :key="r.id" class="form-check">
                 <input
                   class="form-check-input"
+                  :disabled="rolesLoading || !auth.can('roles:assign')"
                   type="checkbox"
                   :id="u.id + r.id"
                   :checked="userRoles.includes(r.id)"
@@ -199,6 +235,7 @@ async function toggleRole(userId, role, assigned) {
               <div v-for="g in groups" :key="g.id" class="form-check">
                 <input
                   class="form-check-input"
+                  :disabled="groupsLoading || !auth.can('groups:assign')"
                   type="checkbox"
                   :id="u.id + g.id"
                   :checked="userGroups.includes(g.id)"
@@ -212,4 +249,9 @@ async function toggleRole(userId, role, assigned) {
       </template>
     </tbody>
   </table>
+  <div class="d-flex gap-2 align-items-center mt-3" aria-label="Страницы пользователей">
+    <button class="btn btn-outline-secondary" :disabled="loading || page===0" @click="turnPage(-1)">Назад</button>
+    <span>Страница {{ page+1 }}</span>
+    <button class="btn btn-outline-secondary" :disabled="loading || !hasNext" @click="turnPage(1)">Далее</button>
+  </div>
 </template>

@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/chitushka/sso/internal/auth"
 	"github.com/chitushka/sso/internal/ldap"
@@ -37,7 +36,7 @@ type p1Provider struct {
 	provider ldap.Provider
 }
 
-func (p p1Provider) FirstEnabled(context.Context) (ldap.Provider, error) { return p.provider, nil }
+func (p p1Provider) EnabledProvider(context.Context) (ldap.Provider, error) { return p.provider, nil }
 
 func TestP1LDAPGroupSyncFailurePreventsSession(t *testing.T) {
 	f := newLoginFixture(t, false)
@@ -47,6 +46,7 @@ func TestP1LDAPGroupSyncFailurePreventsSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = ldapRepo.Delete(context.Background(), p.ID) })
 	name := "directory-" + uuid.NewString()
 	dn := "uid=" + name + ",dc=example"
 	u, err := f.users.UpsertLDAP(ctx, users.User{Username: name, Email: name + "@example.org", Source: users.SourceLDAP, Status: users.StatusActive, LDAPProviderID: &p.ID, LDAPDN: &dn})
@@ -71,7 +71,7 @@ func TestP1LDAPGroupSyncFailurePreventsSession(t *testing.T) {
 	directory := p1Directory{identity: ldap.Identity{Username: u.Username, Email: u.Email, ProviderID: p.ID, DN: dn, Groups: []string{}}}
 	login := func(syncer ldap.GroupSyncer, client ldap.DirectoryClient) (auth.LoginResult, error) {
 		a := ldap.NewAuthenticator(p1Provider{provider: p}, client, f.users, f.audit, syncer)
-		svc := auth.NewService(f.users, f.sessions, f.audit, f.hasher, f.issuer, time.Hour).WithLDAP(a)
+		svc := f.newService(f.hasher, f.account).WithLDAP(a)
 		return svc.Login(ctx, auth.LoginInput{Username: u.Username, Password: "directory-password"})
 	}
 	if _, err := login(p1FailedGroups{}, directory); !errors.Is(err, auth.ErrExternalAuthenticationUnavailable) {

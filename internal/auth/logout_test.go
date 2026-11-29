@@ -23,7 +23,7 @@ func (r *failedLogoutSessions) RevokeByTokenHash(_ context.Context, hash string)
 func TestLogoutDoesNotClearCookiesOnRevocationFailure(t *testing.T) {
 	repo := &failedLogoutSessions{}
 	router := chi.NewRouter()
-	RegisterRoutes(router, &Service{sessions: repo}, nil, nil, func(h http.Handler) http.Handler { return h }, nil)
+	RegisterRoutes(router, &Service{sessions: repo}, nil, nil, func(h http.Handler) http.Handler { return h })
 	req := httptest.NewRequest(http.MethodPost, "http://sso.example/api/v1/auth/logout", nil)
 	req.Header.Set("Origin", "http://sso.example")
 	req.Header.Set("X-CSRF-Token", "csrf")

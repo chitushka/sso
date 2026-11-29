@@ -9,7 +9,6 @@ import (
 	"github.com/chitushka/sso/internal/auth"
 	"github.com/chitushka/sso/internal/storage"
 	"github.com/chitushka/sso/internal/users"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 )
 
@@ -185,28 +184,6 @@ func TestAccessTokensUseRotatingRSAKeysAndStrictClaims(t *testing.T) {
 	}
 	u := users.User{ID: uuid.New(), Username: "alice", Email: "alice@example.com", Source: users.SourceLocal}
 
-	adminToken, _, err := svc.Issue(ctx, u)
-	if err != nil {
-		t.Fatal(err)
-	}
-	parsed, _, err := jwt.NewParser().ParseUnverified(adminToken, &auth.Claims{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if parsed.Method.Alg() != "RS256" || parsed.Header["kid"] == "" || parsed.Header["typ"] != "at+jwt" {
-		t.Fatalf("unexpected protected header: %#v", parsed.Header)
-	}
-	adminClaims, err := svc.VerifyAdminAccessToken(ctx, adminToken)
-	if err != nil {
-		t.Fatalf("verify admin token: %v", err)
-	}
-	if adminClaims.Issuer != "https://sso.example.com" || adminClaims.TokenType != auth.TokenTypeAdminAccess || adminClaims.UserID != u.ID.String() {
-		t.Fatalf("unexpected admin claims: %+v", adminClaims)
-	}
-	if _, err := svc.VerifyOAuthAccessToken(ctx, adminToken, "web-app"); err == nil {
-		t.Fatal("admin token must not be accepted by an OAuth resource server")
-	}
-
 	oauthToken, _, err := svc.IssueOAuthAccessToken(ctx, u, "web-app", "openid profile", uuid.New())
 	if err != nil {
 		t.Fatal(err)
@@ -220,9 +197,6 @@ func TestAccessTokensUseRotatingRSAKeysAndStrictClaims(t *testing.T) {
 	}
 	if oauthClaims.TokenType != auth.TokenTypeOAuthAccess || oauthClaims.ClientID != "web-app" {
 		t.Fatalf("unexpected OAuth claims: %+v", oauthClaims)
-	}
-	if _, err := svc.VerifyAdminAccessToken(ctx, oauthToken); err == nil {
-		t.Fatal("OAuth token must not be accepted by the admin API")
 	}
 	foreignIssuer := NewService("https://other-issuer.example.com", ks)
 	foreignToken, _, err := foreignIssuer.IssueOAuthAccessToken(ctx, u, "web-app", "openid", uuid.New())

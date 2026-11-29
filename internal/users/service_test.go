@@ -52,12 +52,6 @@ type serviceAudit struct{}
 
 func (serviceAudit) Write(context.Context, audit.Event) error { return nil }
 
-type cacheInvalidator struct {
-	userID uuid.UUID
-}
-
-func (c *cacheInvalidator) Invalidate(userID uuid.UUID) { c.userID = userID }
-
 func TestCreatePendingIssuesActivationTokenAndSendsEmail(t *testing.T) {
 	repo := &serviceRepository{}
 	mail := &serviceMailer{}
@@ -77,21 +71,6 @@ func TestCreatePendingIssuesActivationTokenAndSendsEmail(t *testing.T) {
 	sum := sha256.Sum256([]byte(strings.TrimSpace(mail.body[pos+len(marker):])))
 	if hex.EncodeToString(sum[:]) != repo.pendingHash {
 		t.Fatal("в письме передан токен, не соответствующий сохранённому хешу")
-	}
-}
-
-func TestUpdateInvalidatesAccessStateCache(t *testing.T) {
-	userID := uuid.New()
-	repo := &serviceRepository{user: User{ID: userID, Username: "user", Email: "user@example.org", Status: StatusActive}}
-	cache := &cacheInvalidator{}
-	svc := NewService(repo, repo, nil, serviceAudit{}).WithTokenCache(cache)
-
-	_, err := svc.Update(context.Background(), userID, UpdateUserInput{Username: "user", Email: "user@example.org", Status: StatusBlocked})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cache.userID != userID {
-		t.Fatalf("кэш состояния доступа не очищен: %s", cache.userID)
 	}
 }
 

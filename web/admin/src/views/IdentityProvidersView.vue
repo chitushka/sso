@@ -1,10 +1,12 @@
 <script setup>
 import { onMounted, ref } from 'vue'
+import { useAuthStore } from '../stores/auth'
 import api, { apiError } from '../api'
 import { useI18n } from 'vue-i18n'
 
 const providers = ref([])
 const { t } = useI18n()
+const auth = useAuthStore()
 const error = ref('')
 const formOpen = ref(false)
 const editingId = ref(null)
@@ -18,6 +20,8 @@ const emptyForm = () => ({
   authorize_url: '',
   token_url: '',
   userinfo_url: '',
+  issuer: '',
+  jwks_url: '',
   scopes: '',
   enabled: true
 })
@@ -75,12 +79,13 @@ async function remove(p) {
 <template>
   <div class="d-flex justify-content-between align-items-center mb-3">
     <h3 class="mb-0">{{ $t('idp.title') }}</h3>
-    <button class="btn btn-primary btn-sm" @click="openCreate">{{ $t('idp.create') }}</button>
+    <button class="btn btn-primary btn-sm" v-if="auth.can('identity_providers:create')" @click="openCreate">{{ $t('idp.create') }}</button>
   </div>
   <p class="text-muted small">
     {{ $t('idp.help') }}
-    <code>{issuer}/oauth2/broker/{code}/callback</code> at the provider.
+    <code>{issuer}/oauth2/broker/{code}/callback</code> у провайдера.
   </p>
+  <p v-if="editingId" class="text-muted">Источник идентичности неизменяем. Для другого issuer или endpoint создайте нового провайдера.</p>
   <div v-if="error" class="alert alert-danger py-2">{{ error }}</div>
 
   <form v-if="formOpen" class="card card-body mb-3" @submit.prevent="save">
@@ -89,13 +94,13 @@ async function remove(p) {
       <div class="col-md-3"><label class="form-label small">{{ $t('common.name') }}</label><input v-model="form.name" class="form-control" required /></div>
       <div class="col-md-2">
         <label class="form-label small">{{ $t('common.type') }}</label>
-        <select v-model="form.type" class="form-select">
+        <select v-model="form.type" :disabled="!!editingId" class="form-select">
           <option value="google">google</option>
           <option value="github">github</option>
           <option value="oidc">generic oidc</option>
         </select>
       </div>
-      <div class="col-md-5"><label class="form-label small">Client ID</label><input v-model="form.client_id" class="form-control" required /></div>
+      <div class="col-md-5"><label class="form-label small">Client ID</label><input v-model="form.client_id" :disabled="!!editingId" class="form-control" required /></div>
       <div class="col-md-5">
         <label class="form-label small">{{ $t('idp.clientSecret') }} <span v-if="editingId" class="text-muted">{{ $t('common.emptyKeep') }}</span></label>
         <input v-model="form.client_secret" type="password" class="form-control" />
@@ -105,9 +110,11 @@ async function remove(p) {
         <div class="form-check"><input v-model="form.enabled" class="form-check-input" type="checkbox" id="idpEnabled" /><label class="form-check-label" for="idpEnabled">{{ $t('common.enabled') }}</label></div>
       </div>
       <template v-if="form.type === 'oidc'">
-        <div class="col-md-4"><label class="form-label small">{{ $t('idp.authorizeURL') }}</label><input v-model="form.authorize_url" class="form-control" required /></div>
-        <div class="col-md-4"><label class="form-label small">{{ $t('idp.tokenURL') }}</label><input v-model="form.token_url" class="form-control" required /></div>
-        <div class="col-md-4"><label class="form-label small">{{ $t('idp.userinfoURL') }}</label><input v-model="form.userinfo_url" class="form-control" required /></div>
+        <div class="col-md-6"><label class="form-label small">Issuer</label><input v-model="form.issuer" :disabled="!!editingId" class="form-control" required /></div>
+        <div class="col-md-6"><label class="form-label small">JWKS URL</label><input v-model="form.jwks_url" :disabled="!!editingId" class="form-control" required /></div>
+        <div class="col-md-4"><label class="form-label small">{{ $t('idp.authorizeURL') }}</label><input v-model="form.authorize_url" :disabled="!!editingId" class="form-control" required /></div>
+        <div class="col-md-4"><label class="form-label small">{{ $t('idp.tokenURL') }}</label><input v-model="form.token_url" :disabled="!!editingId" class="form-control" required /></div>
+        <div class="col-md-4"><label class="form-label small">{{ $t('idp.userinfoURL') }}</label><input v-model="form.userinfo_url" :disabled="!!editingId" class="form-control" required /></div>
       </template>
       <div class="col-12 d-flex gap-2">
         <button class="btn btn-success">{{ $t('common.save') }}</button>
@@ -126,8 +133,8 @@ async function remove(p) {
         <td class="small text-muted">{{ p.client_id }}</td>
         <td><span class="badge" :class="p.enabled ? 'bg-success' : 'bg-secondary'">{{ p.enabled ? $t('common.yes') : $t('common.no') }}</span></td>
         <td class="text-end">
-          <button class="btn btn-outline-secondary btn-sm me-1" @click="openEdit(p)">{{ $t('common.edit') }}</button>
-          <button class="btn btn-outline-danger btn-sm" @click="remove(p)">{{ $t('common.delete') }}</button>
+          <button class="btn btn-outline-secondary btn-sm me-1" v-if="auth.can('identity_providers:update')" @click="openEdit(p)">{{ $t('common.edit') }}</button>
+          <button class="btn btn-outline-danger btn-sm" v-if="auth.can('identity_providers:delete')" @click="remove(p)">{{ $t('common.delete') }}</button>
         </td>
       </tr>
     </tbody>

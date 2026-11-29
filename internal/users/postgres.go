@@ -3,6 +3,7 @@ package users
 import (
 	"context"
 	"errors"
+	"github.com/chitushka/sso/internal/audit"
 	"time"
 
 	"github.com/chitushka/sso/internal/storage"
@@ -12,10 +13,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type PostgresRepository struct{ pool *pgxpool.Pool }
+type PostgresRepository struct{ pool *audit.Database }
 
 func NewPostgresRepository(pool *pgxpool.Pool) *PostgresRepository {
-	return &PostgresRepository{pool: pool}
+	return &PostgresRepository{pool: audit.NewDatabase(pool)}
 }
 func scanUser(row pgx.Row) (User, error) {
 	var u User

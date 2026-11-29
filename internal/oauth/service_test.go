@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,6 +55,7 @@ func (r *fakeRepo) FindClientByClientID(_ context.Context, clientID string) (Cli
 }
 func (r *fakeRepo) CreateCode(_ context.Context, c AuthorizationCode) (AuthorizationCode, error) {
 	c.CreatedAt = time.Now()
+	c.AuthTime = r.sessions.s.AuthTime
 	r.codes[c.CodeHash] = c
 	return c, nil
 }
@@ -191,8 +193,17 @@ func (r *fakeRepo) GetConsent(_ context.Context, userID uuid.UUID, clientID stri
 	}
 	return c, nil
 }
-func (r *fakeRepo) SaveConsent(_ context.Context, c UserConsent) error {
-	r.consents[c.UserID.String()+"|"+c.ClientID] = c
+func (r *fakeRepo) GrantRequestConsent(ctx context.Context, hash, sessionHash string, userID uuid.UUID) error {
+	req, err := r.FindAuthorizationRequest(ctx, hash)
+	if err != nil {
+		return err
+	}
+	c := r.clients[req.ClientID]
+	if c.ID != req.ClientInstanceID || !c.Enabled {
+		return ErrInvalidClient
+	}
+	existing := r.consents[userID.String()+"|"+c.ClientID]
+	r.consents[userID.String()+"|"+c.ClientID] = UserConsent{UserID: userID, ClientID: c.ClientID, Scopes: mergeScopes(existing.Scopes, req.Scope)}
 	return nil
 }
 
@@ -251,9 +262,6 @@ func (f *fakeSessions) RevokeAllByUser(_ context.Context, _ uuid.UUID) error { r
 
 type fakeTokens struct{}
 
-func (fakeTokens) Issue(_ context.Context, _ users.User) (string, time.Time, error) {
-	return "jwt", time.Now().Add(15 * time.Minute), nil
-}
 func (fakeTokens) IssueOAuthAccessToken(_ context.Context, _ users.User, _, _ string, _ uuid.UUID) (string, time.Time, error) {
 	return "access-token", time.Now().Add(15 * time.Minute), nil
 }
@@ -304,7 +312,7 @@ func confidentialClient() Client {
 
 func authorize(t *testing.T, svc *Service, session, scope string) AuthorizeResult {
 	t.Helper()
-	res, err := svc.Authorize(context.Background(), AuthorizeInput{ResponseType: "code", ClientID: "web-app", RedirectURI: "https://app.example.com/cb", Scope: scope, SessionToken: session})
+	res, err := svc.StartAuthorization(context.Background(), AuthorizeInput{ResponseType: "code", ClientID: "web-app", RedirectURI: "https://app.example.com/cb", Scope: scope, SessionToken: session})
 	if err != nil {
 		t.Fatalf("authorize: %v", err)
 	}
@@ -343,7 +351,7 @@ func TestTokenAcceptsCorrectClientSecret(t *testing.T) {
 
 func TestAuthorizeRejectsScopeOutsideAllowed(t *testing.T) {
 	svc, _, _, session := setup(t, confidentialClient())
-	_, err := svc.Authorize(context.Background(), AuthorizeInput{ResponseType: "code", ClientID: "web-app", RedirectURI: "https://app.example.com/cb", Scope: "openid admin", SessionToken: session})
+	_, err := svc.StartAuthorization(context.Background(), AuthorizeInput{ResponseType: "code", ClientID: "web-app", RedirectURI: "https://app.example.com/cb", Scope: "openid admin", SessionToken: session})
 	if !errors.Is(err, ErrInvalidScope) {
 		t.Fatalf("want ErrInvalidScope, got %v", err)
 	}
@@ -518,20 +526,30 @@ func TestAuthorizeRequiresConsent(t *testing.T) {
 	client := confidentialClient()
 	client.SkipConsent = false
 	svc, _, _, session := setup(t, client)
-	_, err := svc.Authorize(context.Background(), AuthorizeInput{ResponseType: "code", ClientID: "web-app", RedirectURI: "https://app.example.com/cb", Scope: "openid profile", SessionToken: session})
-	if !errors.Is(err, ErrConsentRequired) {
-		t.Fatalf("want ErrConsentRequired, got %v", err)
+	in := AuthorizeInput{ResponseType: "code", ClientID: "web-app", RedirectURI: "https://app.example.com/cb", Scope: "openid profile", SessionToken: session}
+	first, err := svc.StartAuthorization(context.Background(), in)
+	if err != nil || first.Code != "" {
+		t.Fatalf("ожидался интерактивный запрос: %v", err)
 	}
-	if err := svc.GrantConsent(context.Background(), session, "web-app", "openid profile"); err != nil {
-		t.Fatalf("grant consent: %v", err)
+	parsed, _ := url.Parse(first.Redirect)
+	raw := parsed.Query().Get("request")
+	if raw == "" {
+		t.Fatal("нет серверного контекста согласия")
 	}
-	res := authorize(t, svc, session, "openid profile")
-	if res.Code == "" {
-		t.Fatal("expected code after consent")
+	if err := svc.GrantAuthorizationConsent(context.Background(), session, raw); err != nil {
+		t.Fatal(err)
 	}
-	// A wider scope than granted must ask again.
-	if _, err := svc.Authorize(context.Background(), AuthorizeInput{ResponseType: "code", ClientID: "web-app", RedirectURI: "https://app.example.com/cb", Scope: "openid profile email", SessionToken: session}); !errors.Is(err, ErrConsentRequired) {
-		t.Fatalf("wider scope must require consent again, got %v", err)
+	granted, err := svc.ResumeAuthorization(context.Background(), raw, session)
+	if err != nil || granted.Code == "" {
+		t.Fatal("не выдан код после согласия")
+	}
+	if _, err := svc.ResumeAuthorization(context.Background(), raw, session); err == nil {
+		t.Fatal("контекст использован повторно")
+	}
+	in.Scope = "openid profile email"
+	wider, err := svc.StartAuthorization(context.Background(), in)
+	if err != nil || wider.Code != "" || !strings.HasPrefix(wider.Redirect, "/consent?request=") {
+		t.Fatal("расширение scope обошло согласие")
 	}
 }
 
@@ -644,8 +662,8 @@ func TestInactiveUserCannotAuthorize(t *testing.T) {
 			svc, repo, _, session := setup(t, confidentialClient())
 			svc.users.(*fakeUsers).u.Status = status
 
-			_, err := svc.Authorize(context.Background(), AuthorizeInput{ResponseType: "code", ClientID: "web-app", RedirectURI: "https://app.example.com/cb", Scope: "openid", SessionToken: session})
-			if !errors.Is(err, ErrLoginRequired) {
+			out, err := svc.StartAuthorization(context.Background(), AuthorizeInput{ResponseType: "code", ClientID: "web-app", RedirectURI: "https://app.example.com/cb", Scope: "openid", SessionToken: session})
+			if err != nil || !strings.HasPrefix(out.Redirect, "/login?continue=") {
 				t.Fatalf("want ErrLoginRequired, got %v", err)
 			}
 			sessions := svc.sessions.(*fakeSessions)
@@ -660,20 +678,26 @@ func TestInactiveUserCannotAuthorize(t *testing.T) {
 }
 
 func TestInactiveUserCannotUseConsent(t *testing.T) {
-	statuses := []users.Status{users.StatusBlocked, users.StatusPending, users.StatusDeleted}
-	for _, status := range statuses {
+	for _, status := range []users.Status{users.StatusBlocked, users.StatusPending, users.StatusDeleted} {
 		t.Run(string(status), func(t *testing.T) {
-			svc, repo, _, session := setup(t, confidentialClient())
-			svc.users.(*fakeUsers).u.Status = status
-
-			if _, err := svc.GetConsentInfo(context.Background(), session, "web-app", "openid"); !errors.Is(err, ErrLoginRequired) {
-				t.Fatalf("consent info: want ErrLoginRequired, got %v", err)
+			c := confidentialClient()
+			c.SkipConsent = false
+			svc, repo, _, session := setup(t, c)
+			first, err := svc.StartAuthorization(context.Background(), AuthorizeInput{ResponseType: "code", ClientID: c.ClientID, RedirectURI: c.RedirectURIs[0], Scope: "openid", SessionToken: session})
+			if err != nil {
+				t.Fatal(err)
 			}
-			if err := svc.GrantConsent(context.Background(), session, "web-app", "openid"); !errors.Is(err, ErrLoginRequired) {
-				t.Fatalf("grant consent: want ErrLoginRequired, got %v", err)
+			parsed, _ := url.Parse(first.Redirect)
+			raw := parsed.Query().Get("request")
+			svc.users.(*fakeUsers).u.Status = status
+			if _, err := svc.GetAuthorizationConsentInfo(context.Background(), session, raw); !errors.Is(err, ErrLoginRequired) {
+				t.Fatal(err)
+			}
+			if err := svc.GrantAuthorizationConsent(context.Background(), session, raw); !errors.Is(err, ErrLoginRequired) {
+				t.Fatal(err)
 			}
 			if len(repo.consents) != 0 {
-				t.Fatal("inactive user saved consent")
+				t.Fatal("неактивный пользователь сохранил согласие")
 			}
 		})
 	}

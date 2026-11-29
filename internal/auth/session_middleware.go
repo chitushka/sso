@@ -3,24 +3,36 @@ package auth
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
+	"github.com/chitushka/sso/internal/audit"
 	"github.com/chitushka/sso/internal/httpx"
+	"github.com/chitushka/sso/internal/storage"
 	"github.com/chitushka/sso/internal/users"
 )
 
 const csrfCookieName = "sso_csrf"
+const MFACookieName = "sso_mfa"
 
-func ProtectedAuth(verifier AccessTokenVerifier, sessions SessionRepository, userRepo users.Repository, revocations TokenChecker) func(http.Handler) http.Handler {
-	bearer := BearerAuth(verifier, revocations)
+func SetMFACookie(w http.ResponseWriter, r *http.Request, token string) {
+	http.SetCookie(w, &http.Cookie{Name: MFACookieName, Value: token, Path: "/api/v1/auth/mfa/", HttpOnly: true, Secure: httpx.IsHTTPS(r), SameSite: http.SameSiteLaxMode, MaxAge: 300})
+}
+func ClearMFACookie(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{Name: MFACookieName, Value: "", Path: "/api/v1/auth/mfa/", HttpOnly: true, Secure: httpx.IsHTTPS(r), SameSite: http.SameSiteLaxMode, MaxAge: -1})
+}
+
+func ProtectedAuth(sessions SessionRepository, userRepo users.Repository) func(http.Handler) http.Handler {
+	if dependencyMissing(sessions) || dependencyMissing(userRepo) {
+		panic("защищённые маршруты требуют репозитории сессий и пользователей")
+	}
 	return func(next http.Handler) http.Handler {
-		bearerNext := bearer(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
-				bearerNext.ServeHTTP(w, r)
+			if r.Header.Get("Authorization") != "" {
+				httpx.Error(w, http.StatusUnauthorized, "browser session required")
 				return
 			}
 			cookie, err := r.Cookie("sso_session")
@@ -29,11 +41,19 @@ func ProtectedAuth(verifier AccessTokenVerifier, sessions SessionRepository, use
 				return
 			}
 			sess, err := sessions.FindByTokenHash(r.Context(), HashSessionToken(cookie.Value))
+			if err != nil && !errors.Is(err, storage.ErrNotFound) {
+				httpx.Error(w, 503, "session verification unavailable")
+				return
+			}
 			if err != nil || sess.RevokedAt != nil || !sess.ExpiresAt.After(time.Now()) {
 				httpx.Error(w, http.StatusUnauthorized, "invalid session")
 				return
 			}
 			u, err := userRepo.FindByID(r.Context(), sess.UserID)
+			if err != nil && !errors.Is(err, storage.ErrNotFound) {
+				httpx.Error(w, 503, "session verification unavailable")
+				return
+			}
 			if err != nil || u.Status != users.StatusActive {
 				httpx.Error(w, http.StatusUnauthorized, "invalid session")
 				return
@@ -42,8 +62,9 @@ func ProtectedAuth(verifier AccessTokenVerifier, sessions SessionRepository, use
 				httpx.Error(w, http.StatusForbidden, "invalid csrf token")
 				return
 			}
-			claims := &Claims{UserID: u.ID.String(), Username: u.Username, Email: u.Email, Source: u.Source}
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), claimsKey{}, claims)))
+			identity := &Identity{UserID: u.ID.String(), Username: u.Username, Email: u.Email, Source: u.Source}
+			ctx := audit.WithRequestContext(r.Context(), u.ID, httpx.ClientIP(r), r.UserAgent())
+			next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, identityKey{}, identity)))
 		})
 	}
 }

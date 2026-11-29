@@ -21,7 +21,7 @@ func TestBrokerUsesSafeOutboundClient(t *testing.T) {
 		ClientSecret: "secret",
 		TokenURL:     "https://127.0.0.1/token",
 		UserinfoURL:  "https://127.0.0.1/userinfo",
-	}, "code")
+	}, "code", nil)
 	if err == nil {
 		t.Fatal("broker выполнил запрос к loopback-адресу")
 	}

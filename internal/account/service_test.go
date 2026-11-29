@@ -31,10 +31,6 @@ type accountAudit struct{}
 
 func (accountAudit) Write(context.Context, audit.Event) error { return nil }
 
-type accountCache struct{ invalidated uuid.UUID }
-
-func (c *accountCache) Invalidate(userID uuid.UUID) { c.invalidated = userID }
-
 func TestResetPasswordMapsMissingToken(t *testing.T) {
 	repo := &accountCredentials{resetErr: storage.ErrNotFound}
 	svc := NewService(nil, repo, nil, accountHasher{}, nil, nil, accountAudit{}, "https://sso.example.org", nil)
@@ -43,18 +39,14 @@ func TestResetPasswordMapsMissingToken(t *testing.T) {
 	}
 }
 
-func TestResetPasswordInvalidatesAccessCache(t *testing.T) {
+func TestResetPasswordPersistsHash(t *testing.T) {
 	userID := uuid.New()
 	repo := &accountCredentials{userID: userID}
-	cache := &accountCache{}
-	svc := NewService(nil, repo, nil, accountHasher{}, nil, nil, accountAudit{}, "https://sso.example.org", nil).WithTokenCache(cache)
+	svc := NewService(nil, repo, nil, accountHasher{}, nil, nil, accountAudit{}, "https://sso.example.org", nil)
 	if err := svc.ResetPassword(context.Background(), "valid", "NewPassword123!", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if repo.receivedHash != "hash:NewPassword123!" {
 		t.Fatalf("неверный хеш пароля: %q", repo.receivedHash)
-	}
-	if cache.invalidated != userID {
-		t.Fatalf("кэш пользователя не очищен: %s", cache.invalidated)
 	}
 }

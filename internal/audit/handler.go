@@ -10,9 +10,9 @@ import (
 	"github.com/google/uuid"
 )
 
-func RegisterRoutes(r chi.Router, reader Reader, bearerAuth func(http.Handler) http.Handler, require func(string, string) func(http.Handler) http.Handler) {
+func RegisterRoutes(r chi.Router, reader Reader, protectedAuth func(http.Handler) http.Handler, require func(string, string) func(http.Handler) http.Handler) {
 	r.Route("/api/v1/audit", func(r chi.Router) {
-		r.Use(bearerAuth)
+		r.Use(protectedAuth)
 		r.With(require("audit", "read")).Get("/", func(w http.ResponseWriter, r *http.Request) {
 			f := Filter{Action: r.URL.Query().Get("action")}
 			if v := r.URL.Query().Get("actor"); v != "" {

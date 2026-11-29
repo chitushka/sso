@@ -32,7 +32,7 @@ func (r *handlerRepository) FindByID(context.Context, uuid.UUID) (Provider, erro
 	return r.provider, nil
 }
 
-func (r *handlerRepository) FirstEnabled(context.Context) (Provider, error) {
+func (r *handlerRepository) EnabledProvider(context.Context) (Provider, error) {
 	return r.provider, nil
 }
 

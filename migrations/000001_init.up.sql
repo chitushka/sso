@@ -67,8 +67,11 @@ BEGIN
         'row'
     );
 
-    INSERT INTO audit_logs(action, target_type, target_id)
-    VALUES ('security.' || TG_TABLE_NAME || '.' || lower(TG_OP), TG_TABLE_NAME, target);
+    INSERT INTO audit_logs(actor_user_id, action, target_type, target_id, ip, user_agent)
+    VALUES (NULLIF(current_setting('sso.actor_user_id', true), '')::uuid,
+        'security.' || TG_TABLE_NAME || '.' || lower(TG_OP), TG_TABLE_NAME, target,
+        NULLIF(current_setting('sso.audit_ip', true), ''),
+        NULLIF(current_setting('sso.audit_user_agent', true), ''));
 
     IF TG_OP = 'DELETE' THEN
         RETURN OLD;
@@ -89,8 +92,11 @@ CREATE TABLE public.audit_logs (
 );
 
 CREATE TABLE public.broker_login_states (
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     state_hash bytea NOT NULL,
     provider_code text NOT NULL,
+    provider_id uuid NOT NULL,
+    nonce_hash bytea NOT NULL CHECK (octet_length(nonce_hash) = 32),
     continue_url text NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     CONSTRAINT broker_login_states_state_hash_check CHECK ((octet_length(state_hash) = 32))
@@ -136,6 +142,8 @@ CREATE TABLE public.identity_providers (
     authorize_url text DEFAULT ''::text NOT NULL,
     token_url text DEFAULT ''::text NOT NULL,
     userinfo_url text DEFAULT ''::text NOT NULL,
+    issuer text DEFAULT ''::text NOT NULL,
+    jwks_url text DEFAULT ''::text NOT NULL,
     scopes text DEFAULT 'openid profile email'::text NOT NULL,
     enabled boolean DEFAULT true NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -173,14 +181,6 @@ CREATE TABLE public.ldap_providers (
     CONSTRAINT ldap_providers_port_check CHECK (((port > 0) AND (port <= 65535)))
 );
 
-CREATE TABLE public.login_attempts (
-    username text NOT NULL,
-    ip text NOT NULL,
-    attempts integer DEFAULT 0 NOT NULL,
-    locked_until timestamp with time zone,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
-);
-
 CREATE TABLE public.mfa_login_challenges (
     token_hash text NOT NULL,
     user_id uuid NOT NULL,
@@ -208,6 +208,7 @@ CREATE TABLE public.oauth_authorization_codes (
     code_challenge text DEFAULT ''::text NOT NULL,
     code_challenge_method text DEFAULT ''::text NOT NULL,
     nonce text DEFAULT ''::text NOT NULL,
+    auth_time timestamp with time zone NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     used_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -216,6 +217,7 @@ CREATE TABLE public.oauth_authorization_codes (
 );
 
 CREATE TABLE public.oauth_authorization_requests (
+    client_instance_id uuid NOT NULL,
     request_hash text NOT NULL,
     response_type text NOT NULL,
     client_id text NOT NULL,
@@ -297,6 +299,7 @@ CREATE TABLE public.refresh_tokens (
     user_id uuid NOT NULL,
     client_id text NOT NULL,
     scope text DEFAULT ''::text NOT NULL,
+    auth_time timestamp with time zone NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     rotated_at timestamp with time zone,
     revoked_at timestamp with time zone,
@@ -326,6 +329,7 @@ CREATE TABLE public.sessions (
     token_hash text NOT NULL,
     ip text,
     user_agent text,
+    auth_time timestamp with time zone NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     revoked_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL
@@ -419,9 +423,6 @@ ALTER TABLE ONLY public.ldap_providers
 ALTER TABLE ONLY public.ldap_providers
     ADD CONSTRAINT ldap_providers_pkey PRIMARY KEY (id);
 
-ALTER TABLE ONLY public.login_attempts
-    ADD CONSTRAINT login_attempts_pkey PRIMARY KEY (username, ip);
-
 ALTER TABLE ONLY public.mfa_login_challenges
     ADD CONSTRAINT mfa_login_challenges_pkey PRIMARY KEY (token_hash);
 
@@ -503,6 +504,8 @@ ALTER TABLE ONLY public.users
 ALTER TABLE ONLY public.users
     ADD CONSTRAINT users_username_key UNIQUE (username);
 
+CREATE UNIQUE INDEX ldap_one_enabled ON public.ldap_providers ((true)) WHERE enabled;
+
 CREATE INDEX broker_login_states_expires_at_idx ON public.broker_login_states USING btree (expires_at);
 
 CREATE INDEX idx_federated_identities_user ON public.federated_identities USING btree (user_id);
@@ -561,8 +564,6 @@ CREATE TRIGGER security_audit AFTER INSERT OR DELETE OR UPDATE ON public.ldap_gr
 
 CREATE TRIGGER security_audit AFTER INSERT OR DELETE OR UPDATE ON public.ldap_providers FOR EACH ROW EXECUTE FUNCTION public.write_security_audit();
 
-CREATE TRIGGER security_audit AFTER INSERT OR UPDATE ON public.login_attempts FOR EACH ROW EXECUTE FUNCTION public.write_security_audit();
-
 CREATE TRIGGER security_audit AFTER INSERT ON public.mfa_login_challenges FOR EACH ROW EXECUTE FUNCTION public.write_security_audit();
 
 CREATE TRIGGER security_audit AFTER INSERT OR DELETE OR UPDATE ON public.mfa_recovery_codes FOR EACH ROW EXECUTE FUNCTION public.write_security_audit();
@@ -592,6 +593,9 @@ CREATE TRIGGER security_audit AFTER INSERT OR DELETE OR UPDATE ON public.user_gr
 CREATE TRIGGER security_audit AFTER INSERT OR DELETE OR UPDATE ON public.user_roles FOR EACH ROW EXECUTE FUNCTION public.write_security_audit();
 
 CREATE TRIGGER security_audit AFTER INSERT OR DELETE OR UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION public.write_security_audit();
+
+ALTER TABLE ONLY public.broker_login_states
+    ADD CONSTRAINT broker_login_states_provider_id_fkey FOREIGN KEY (provider_id) REFERENCES public.identity_providers(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.broker_login_states
     ADD CONSTRAINT broker_login_states_provider_code_fkey FOREIGN KEY (provider_code) REFERENCES public.identity_providers(code) ON UPDATE CASCADE ON DELETE CASCADE;
@@ -711,3 +715,17 @@ SELECT r.id,p.id FROM public.roles r CROSS JOIN public.permissions p WHERE r.cod
 
 INSERT INTO public.role_permissions(role_id,permission_id)
 SELECT r.id,p.id FROM public.roles r JOIN public.permissions p ON p.code='users:read' WHERE r.code='user';
+
+-- Источник утверждений неизменяем: иной issuer или endpoint требует новой конфигурации.
+CREATE FUNCTION public.protect_identity_source() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF ROW(NEW.code,NEW.type,NEW.client_id,NEW.authorize_url,NEW.token_url,NEW.userinfo_url,NEW.issuer,NEW.jwks_url)
+       IS DISTINCT FROM ROW(OLD.code,OLD.type,OLD.client_id,OLD.authorize_url,OLD.token_url,OLD.userinfo_url,OLD.issuer,OLD.jwks_url) THEN
+        RAISE EXCEPTION 'Источник внешней идентичности неизменяем' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER protect_identity_source BEFORE UPDATE ON public.identity_providers FOR EACH ROW EXECUTE FUNCTION public.protect_identity_source();
+
+ALTER TABLE public.oauth_authorization_requests ADD CONSTRAINT authorization_request_instance FOREIGN KEY (client_instance_id) REFERENCES public.oauth_clients(id) ON DELETE CASCADE;

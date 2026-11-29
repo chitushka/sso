@@ -13,7 +13,7 @@ import (
 func RequirePermission(repo Repository, resource, action string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			claims := auth.ClaimsFromContext(r.Context())
+			claims := auth.IdentityFromContext(r.Context())
 			if claims == nil || claims.UserID == "" {
 				httpx.Error(w, http.StatusUnauthorized, "missing auth claims")
 				return

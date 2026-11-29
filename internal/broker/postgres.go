@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"github.com/chitushka/sso/internal/audit"
 	"strings"
 
 	"github.com/chitushka/sso/internal/secrets"
@@ -17,15 +18,15 @@ import (
 )
 
 type PostgresRepository struct {
-	pool      *pgxpool.Pool
+	pool      *audit.Database
 	encryptor secrets.Encryptor
 }
 
 func NewPostgresRepository(pool *pgxpool.Pool, encryptor secrets.Encryptor) *PostgresRepository {
-	return &PostgresRepository{pool: pool, encryptor: encryptor}
+	return &PostgresRepository{pool: audit.NewDatabase(pool), encryptor: encryptor}
 }
 
-const providerCols = "id,code,name,type,client_id,client_secret,authorize_url,token_url,userinfo_url,scopes,enabled,created_at,updated_at"
+const providerCols = "id,code,name,type,client_id,client_secret,authorize_url,token_url,userinfo_url,scopes,enabled,created_at,updated_at,issuer,jwks_url"
 const brokerUserCols = "id,username,email,password_hash,status,source,first_name,last_name,attributes,email_verified,mfa_enabled,mfa_secret,mfa_last_used_counter,ldap_provider_id,ldap_dn,tokens_invalid_before,created_at,updated_at,last_login_at,auth_version"
 
 func scanResolvedUser(row pgx.Row) (users.User, error) {
@@ -45,7 +46,7 @@ func scanResolvedUser(row pgx.Row) (users.User, error) {
 
 func (r *PostgresRepository) scanProvider(row pgx.Row) (Provider, error) {
 	var p Provider
-	err := row.Scan(&p.ID, &p.Code, &p.Name, &p.Type, &p.ClientID, &p.ClientSecret, &p.AuthorizeURL, &p.TokenURL, &p.UserinfoURL, &p.Scopes, &p.Enabled, &p.CreatedAt, &p.UpdatedAt)
+	err := row.Scan(&p.ID, &p.Code, &p.Name, &p.Type, &p.ClientID, &p.ClientSecret, &p.AuthorizeURL, &p.TokenURL, &p.UserinfoURL, &p.Scopes, &p.Enabled, &p.CreatedAt, &p.UpdatedAt, &p.Issuer, &p.JWKSURL)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, storage.ErrNotFound
 	}
@@ -79,7 +80,7 @@ func (r *PostgresRepository) Create(ctx context.Context, p Provider) (Provider, 
 	if err != nil {
 		return Provider{}, err
 	}
-	out, err := r.scanProvider(r.pool.QueryRow(ctx, `INSERT INTO identity_providers(code,name,type,client_id,client_secret,authorize_url,token_url,userinfo_url,scopes,enabled) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING `+providerCols, p.Code, p.Name, p.Type, p.ClientID, enc, p.AuthorizeURL, p.TokenURL, p.UserinfoURL, p.Scopes, p.Enabled))
+	out, err := r.scanProvider(r.pool.QueryRow(ctx, `INSERT INTO identity_providers(code,name,type,client_id,client_secret,authorize_url,token_url,userinfo_url,scopes,enabled,issuer,jwks_url) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING `+providerCols, p.Code, p.Name, p.Type, p.ClientID, enc, p.AuthorizeURL, p.TokenURL, p.UserinfoURL, p.Scopes, p.Enabled, p.Issuer, p.JWKSURL))
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -101,7 +102,7 @@ func (r *PostgresRepository) Update(ctx context.Context, p Provider) (Provider, 
 	if err != nil {
 		return Provider{}, err
 	}
-	return r.scanProvider(r.pool.QueryRow(ctx, `UPDATE identity_providers SET name=$2,type=$3,client_id=$4,client_secret=$5,authorize_url=$6,token_url=$7,userinfo_url=$8,scopes=$9,enabled=$10,updated_at=now() WHERE id=$1 RETURNING `+providerCols, p.ID, p.Name, p.Type, p.ClientID, enc, p.AuthorizeURL, p.TokenURL, p.UserinfoURL, p.Scopes, p.Enabled))
+	return r.scanProvider(r.pool.QueryRow(ctx, `UPDATE identity_providers SET name=$2,type=$3,client_id=$4,client_secret=$5,authorize_url=$6,token_url=$7,userinfo_url=$8,scopes=$9,enabled=$10,issuer=$11,jwks_url=$12,updated_at=now() WHERE id=$1 RETURNING `+providerCols, p.ID, p.Name, p.Type, p.ClientID, enc, p.AuthorizeURL, p.TokenURL, p.UserinfoURL, p.Scopes, p.Enabled, p.Issuer, p.JWKSURL))
 }
 func (r *PostgresRepository) Delete(ctx context.Context, id uuid.UUID) error {
 	tag, err := r.pool.Exec(ctx, `DELETE FROM identity_providers WHERE id=$1`, id)
@@ -111,8 +112,8 @@ func (r *PostgresRepository) Delete(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 func (r *PostgresRepository) CreateLoginState(ctx context.Context, state LoginState) error {
-	_, err := r.pool.Exec(ctx, `INSERT INTO broker_login_states(state_hash,provider_code,continue_url,expires_at)
-		VALUES($1,$2,$3,$4)`, state.StateHash, state.ProviderCode, state.ContinueURL, state.ExpiresAt)
+	_, err := r.pool.Exec(ctx, `INSERT INTO broker_login_states(state_hash,provider_code,continue_url,expires_at,provider_id,nonce_hash)
+		VALUES($1,$2,$3,$4,$5,$6)`, state.StateHash, state.ProviderCode, state.ContinueURL, state.ExpiresAt, state.ProviderID, state.NonceHash)
 	return err
 }
 
@@ -123,8 +124,8 @@ func (r *PostgresRepository) ConsumeLoginState(ctx context.Context, stateHash []
 	state.StateHash = stateHash
 	err := r.pool.QueryRow(ctx, `DELETE FROM broker_login_states
 		WHERE state_hash=$1 AND provider_code=$2 AND expires_at>now()
-		RETURNING provider_code,continue_url,expires_at`, stateHash, providerCode).
-		Scan(&state.ProviderCode, &state.ContinueURL, &state.ExpiresAt)
+		RETURNING provider_code,continue_url,expires_at,provider_id,nonce_hash,created_at`, stateHash, providerCode).
+		Scan(&state.ProviderCode, &state.ContinueURL, &state.ExpiresAt, &state.ProviderID, &state.NonceHash, &state.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return LoginState{}, storage.ErrNotFound
 	}
@@ -136,9 +137,16 @@ func (r *PostgresRepository) ResolveIdentity(ctx context.Context, provider Provi
 		return IdentityResolution{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	var enabled bool
+	if err := tx.QueryRow(ctx, `SELECT enabled FROM identity_providers WHERE id=$1 FOR SHARE`, provider.ID).Scan(&enabled); err != nil || !enabled {
+		return IdentityResolution{}, ErrBrokerFailed
+	}
 	result, err := resolveIdentity(ctx, tx, provider, claims)
 	if err != nil {
 		return IdentityResolution{}, err
+	}
+	if claims.StartedAt.IsZero() || result.User.Status != users.StatusActive || (result.User.TokensInvalidBefore != nil && !claims.StartedAt.After(*result.User.TokensInvalidBefore)) {
+		return IdentityResolution{}, ErrBrokerFailed
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return IdentityResolution{}, err
@@ -189,6 +197,9 @@ func resolveAndLinkIdentity(ctx context.Context, tx pgx.Tx, provider Provider, c
 	}
 	if u.MFAEnabled {
 		return IdentityResolution{}, ErrLinkRequiresMFA
+	}
+	if err := audit.SetActor(ctx, tx, u.ID); err != nil {
+		return IdentityResolution{}, err
 	}
 	var linkedUserID uuid.UUID
 	err = tx.QueryRow(ctx, `INSERT INTO federated_identities(provider_id,external_subject,user_id,email)

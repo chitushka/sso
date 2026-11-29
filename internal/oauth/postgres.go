@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"github.com/chitushka/sso/internal/audit"
 
 	"github.com/chitushka/sso/internal/auth"
 	"github.com/chitushka/sso/internal/storage"
@@ -14,12 +15,12 @@ import (
 )
 
 type PostgresRepository struct {
-	pool   *pgxpool.Pool
+	pool   *audit.Database
 	hasher auth.PasswordHasher
 }
 
 func NewPostgresRepository(pool *pgxpool.Pool, hasher auth.PasswordHasher) *PostgresRepository {
-	return &PostgresRepository{pool: pool, hasher: hasher}
+	return &PostgresRepository{pool: audit.NewDatabase(pool), hasher: hasher}
 }
 func scanClient(row pgx.Row) (Client, error) {
 	var c Client
@@ -103,11 +104,11 @@ func (r *PostgresRepository) DeleteClient(ctx context.Context, id uuid.UUID) err
 	return err
 }
 
-const refreshCols = "id,token_hash,family_id,user_id,client_id,scope,expires_at,rotated_at,revoked_at,created_at,auth_version"
+const refreshCols = "id,token_hash,family_id,user_id,client_id,scope,expires_at,rotated_at,revoked_at,created_at,auth_version,auth_time"
 
 func scanRefreshToken(row pgx.Row) (RefreshToken, error) {
 	var t RefreshToken
-	err := row.Scan(&t.ID, &t.TokenHash, &t.FamilyID, &t.UserID, &t.ClientID, &t.Scope, &t.ExpiresAt, &t.RotatedAt, &t.RevokedAt, &t.CreatedAt, &t.AuthVersion)
+	err := row.Scan(&t.ID, &t.TokenHash, &t.FamilyID, &t.UserID, &t.ClientID, &t.Scope, &t.ExpiresAt, &t.RotatedAt, &t.RevokedAt, &t.CreatedAt, &t.AuthVersion, &t.AuthTime)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, storage.ErrNotFound
 	}
@@ -139,17 +140,12 @@ func (r *PostgresRepository) GetConsent(ctx context.Context, userID uuid.UUID, c
 	}
 	return c, err
 }
-func (r *PostgresRepository) SaveConsent(ctx context.Context, c UserConsent) error {
-	_, err := r.pool.Exec(ctx, `INSERT INTO user_consents(user_id,client_id,scopes) VALUES($1,$2,$3)
-ON CONFLICT (user_id, client_id) DO UPDATE SET scopes=EXCLUDED.scopes, updated_at=now()`, c.UserID, c.ClientID, c.Scopes)
-	return err
-}
 
-const authorizationRequestCols = "request_hash,response_type,client_id,redirect_uri,scope,state,code_challenge,code_challenge_method,nonce,expires_at"
+const authorizationRequestCols = "request_hash,response_type,client_id,redirect_uri,scope,state,code_challenge,code_challenge_method,nonce,expires_at,client_instance_id"
 
 func scanAuthorizationRequest(row pgx.Row) (AuthorizationRequest, error) {
 	var req AuthorizationRequest
-	err := row.Scan(&req.RequestHash, &req.ResponseType, &req.ClientID, &req.RedirectURI, &req.Scope, &req.State, &req.CodeChallenge, &req.CodeChallengeMethod, &req.Nonce, &req.ExpiresAt)
+	err := row.Scan(&req.RequestHash, &req.ResponseType, &req.ClientID, &req.RedirectURI, &req.Scope, &req.State, &req.CodeChallenge, &req.CodeChallengeMethod, &req.Nonce, &req.ExpiresAt, &req.ClientInstanceID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return req, storage.ErrNotFound
 	}
@@ -157,8 +153,8 @@ func scanAuthorizationRequest(row pgx.Row) (AuthorizationRequest, error) {
 }
 
 func (r *PostgresRepository) CreateAuthorizationRequest(ctx context.Context, req AuthorizationRequest) error {
-	_, err := r.pool.Exec(ctx, `INSERT INTO oauth_authorization_requests(request_hash,response_type,client_id,redirect_uri,scope,state,code_challenge,code_challenge_method,nonce,expires_at)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, req.RequestHash, req.ResponseType, req.ClientID, req.RedirectURI, req.Scope, req.State, req.CodeChallenge, req.CodeChallengeMethod, req.Nonce, req.ExpiresAt)
+	_, err := r.pool.Exec(ctx, `INSERT INTO oauth_authorization_requests(request_hash,response_type,client_id,redirect_uri,scope,state,code_challenge,code_challenge_method,nonce,expires_at,client_instance_id)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, req.RequestHash, req.ResponseType, req.ClientID, req.RedirectURI, req.Scope, req.State, req.CodeChallenge, req.CodeChallengeMethod, req.Nonce, req.ExpiresAt, req.ClientInstanceID)
 	return err
 }
 

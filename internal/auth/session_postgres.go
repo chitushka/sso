@@ -3,16 +3,17 @@ package auth
 import (
 	"context"
 	"errors"
+	"github.com/chitushka/sso/internal/audit"
 	"github.com/chitushka/sso/internal/storage"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type PostgresSessionRepository struct{ pool *pgxpool.Pool }
+type PostgresSessionRepository struct{ pool *audit.Database }
 
 func NewPostgresSessionRepository(pool *pgxpool.Pool) *PostgresSessionRepository {
-	return &PostgresSessionRepository{pool: pool}
+	return &PostgresSessionRepository{pool: audit.NewDatabase(pool)}
 }
 func (r *PostgresSessionRepository) Create(ctx context.Context, s Session) (Session, error) {
 	tx, err := r.pool.Begin(ctx)
@@ -44,8 +45,8 @@ func (r *PostgresSessionRepository) Create(ctx context.Context, s Session) (Sess
 			return s, storage.ErrNotFound
 		}
 	}
-	row := tx.QueryRow(ctx, `INSERT INTO sessions(user_id,token_hash,ip,user_agent,expires_at) VALUES($1,$2,$3,$4,$5) RETURNING id,user_id,token_hash,ip,user_agent,expires_at,revoked_at`, s.UserID, s.TokenHash, s.IP, s.UserAgent, s.ExpiresAt)
-	if err := row.Scan(&s.ID, &s.UserID, &s.TokenHash, &s.IP, &s.UserAgent, &s.ExpiresAt, &s.RevokedAt); err != nil {
+	row := tx.QueryRow(ctx, `INSERT INTO sessions(user_id,token_hash,ip,user_agent,expires_at,auth_time) VALUES($1,$2,$3,$4,$5,clock_timestamp()) RETURNING id,user_id,token_hash,ip,user_agent,expires_at,revoked_at,auth_time`, s.UserID, s.TokenHash, s.IP, s.UserAgent, s.ExpiresAt)
+	if err := row.Scan(&s.ID, &s.UserID, &s.TokenHash, &s.IP, &s.UserAgent, &s.ExpiresAt, &s.RevokedAt, &s.AuthTime); err != nil {
 		return s, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -55,7 +56,7 @@ func (r *PostgresSessionRepository) Create(ctx context.Context, s Session) (Sess
 }
 func (r *PostgresSessionRepository) FindByTokenHash(ctx context.Context, hash string) (Session, error) {
 	var s Session
-	err := r.pool.QueryRow(ctx, `SELECT id,user_id,token_hash,ip,user_agent,expires_at,revoked_at FROM sessions WHERE token_hash=$1`, hash).Scan(&s.ID, &s.UserID, &s.TokenHash, &s.IP, &s.UserAgent, &s.ExpiresAt, &s.RevokedAt)
+	err := r.pool.QueryRow(ctx, `SELECT id,user_id,token_hash,ip,user_agent,expires_at,revoked_at,auth_time FROM sessions WHERE token_hash=$1`, hash).Scan(&s.ID, &s.UserID, &s.TokenHash, &s.IP, &s.UserAgent, &s.ExpiresAt, &s.RevokedAt, &s.AuthTime)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, storage.ErrNotFound
 	}
@@ -75,7 +76,7 @@ func (r *PostgresSessionRepository) RevokeAllByUser(ctx context.Context, userID 
 	return err
 }
 func (r *PostgresSessionRepository) ListByUser(ctx context.Context, userID uuid.UUID) ([]Session, error) {
-	rows, err := r.pool.Query(ctx, `SELECT id,user_id,token_hash,ip,user_agent,expires_at,revoked_at,created_at FROM sessions WHERE user_id=$1 AND revoked_at IS NULL AND expires_at>now() ORDER BY created_at DESC`, userID)
+	rows, err := r.pool.Query(ctx, `SELECT id,user_id,token_hash,ip,user_agent,expires_at,revoked_at,created_at,auth_time FROM sessions WHERE user_id=$1 AND revoked_at IS NULL AND expires_at>now() ORDER BY created_at DESC`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +84,7 @@ func (r *PostgresSessionRepository) ListByUser(ctx context.Context, userID uuid.
 	out := []Session{}
 	for rows.Next() {
 		var s Session
-		if err := rows.Scan(&s.ID, &s.UserID, &s.TokenHash, &s.IP, &s.UserAgent, &s.ExpiresAt, &s.RevokedAt, &s.CreatedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.UserID, &s.TokenHash, &s.IP, &s.UserAgent, &s.ExpiresAt, &s.RevokedAt, &s.CreatedAt, &s.AuthTime); err != nil {
 			return nil, err
 		}
 		out = append(out, s)

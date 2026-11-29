@@ -80,9 +80,7 @@ func (s *Service) Create(ctx context.Context, p Provider) (Provider, error) {
 	if err != nil {
 		return Provider{}, err
 	}
-	if err := audit.Write(ctx, s.audit, audit.Event{Action: "identity_provider_created", TargetType: "identity_provider", TargetID: out.ID.String()}); err != nil {
-		return Provider{}, err
-	}
+	audit.Telemetry(ctx, s.audit, audit.Event{Action: "identity_provider_created", TargetType: "identity_provider", TargetID: out.ID.String()})
 	return out, nil
 }
 
@@ -95,9 +93,7 @@ func (s *Service) Update(ctx context.Context, p Provider) (Provider, error) {
 	if err != nil {
 		return Provider{}, err
 	}
-	if err := audit.Write(ctx, s.audit, audit.Event{Action: "identity_provider_updated", TargetType: "identity_provider", TargetID: out.ID.String()}); err != nil {
-		return Provider{}, err
-	}
+	audit.Telemetry(ctx, s.audit, audit.Event{Action: "identity_provider_updated", TargetType: "identity_provider", TargetID: out.ID.String()})
 	return out, nil
 }
 
@@ -105,7 +101,8 @@ func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 	if err := s.repo.Delete(ctx, id); err != nil {
 		return err
 	}
-	return audit.Write(ctx, s.audit, audit.Event{Action: "identity_provider_deleted", TargetType: "identity_provider", TargetID: id.String()})
+	audit.Telemetry(ctx, s.audit, audit.Event{Action: "identity_provider_deleted", TargetType: "identity_provider", TargetID: id.String()})
+	return nil
 }
 
 func validateProvider(p Provider) error {
@@ -117,11 +114,23 @@ func validateProvider(p Provider) error {
 	if strings.TrimSpace(p.Name) == "" || strings.TrimSpace(p.ClientID) == "" {
 		return errors.New("name and client_id are required")
 	}
-	for field, raw := range map[string]string{
+	endpoints := map[string]string{
 		"authorize_url": p.AuthorizeURL,
 		"token_url":     p.TokenURL,
 		"userinfo_url":  p.UserinfoURL,
-	} {
+	}
+	if p.Type != "github" {
+		endpoints["issuer"] = p.Issuer
+		endpoints["jwks_url"] = p.JWKSURL
+		hasOpenID := false
+		for _, sc := range strings.Fields(p.Scopes) {
+			hasOpenID = hasOpenID || sc == "openid"
+		}
+		if !hasOpenID {
+			return errors.New("требуется scope openid")
+		}
+	}
+	for field, raw := range endpoints {
 		u, err := url.Parse(raw)
 		if err != nil || !u.IsAbs() || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {
 			return fmt.Errorf("%s must be an absolute HTTPS URL without credentials or fragments", field)
@@ -176,8 +185,12 @@ func (s *Service) Start(ctx context.Context, providerCode, continueURL string) (
 	if err != nil {
 		return StartResult{}, err
 	}
+	nonce, nonceHash, err := newLoginState()
+	if err != nil {
+		return StartResult{}, err
+	}
 	expiresAt := time.Now().Add(brokerStateTTL)
-	if err := s.repo.CreateLoginState(ctx, LoginState{StateHash: stateHash, ProviderCode: p.Code, ContinueURL: continueURL, ExpiresAt: expiresAt}); err != nil {
+	if err := s.repo.CreateLoginState(ctx, LoginState{ProviderID: p.ID, NonceHash: nonceHash, StateHash: stateHash, ProviderCode: p.Code, ContinueURL: continueURL, ExpiresAt: expiresAt}); err != nil {
 		return StartResult{}, err
 	}
 	q := u.Query()
@@ -186,6 +199,9 @@ func (s *Service) Start(ctx context.Context, providerCode, continueURL string) (
 	q.Set("redirect_uri", s.callbackURL(p.Code))
 	q.Set("scope", p.Scopes)
 	q.Set("state", rawState)
+	if p.Type != "github" {
+		q.Set("nonce", nonce)
+	}
 	u.RawQuery = q.Encode()
 	return StartResult{Redirect: u.String(), State: rawState, ExpiresAt: expiresAt}, nil
 }
@@ -201,36 +217,37 @@ func (s *Service) Callback(ctx context.Context, providerCode, rawState, browserS
 		return auth.LoginResult{}, "", ErrBrokerFailed
 	}
 	p, err := s.repo.FindByCode(ctx, providerCode)
-	if err != nil || !p.Enabled {
+	if err != nil || !p.Enabled || p.ID != loginState.ProviderID {
 		return auth.LoginResult{}, "", ErrBrokerFailed
 	}
 	p = applyPreset(p)
-	info, err := s.fetchIdentity(ctx, p, code)
+	info, err := s.fetchIdentity(ctx, p, code, loginState.NonceHash)
 	if err != nil {
-		_ = s.audit.Write(ctx, audit.Event{Action: "broker_login_failed", TargetType: "identity_provider", TargetID: p.Code, IP: in.IP, UserAgent: in.UserAgent})
+		audit.Telemetry(ctx, s.audit, audit.Event{Action: "broker_login_failed", TargetType: "identity_provider", TargetID: p.Code, IP: in.IP, UserAgent: in.UserAgent})
 		return auth.LoginResult{}, "", ErrBrokerFailed
 	}
+	info.StartedAt = loginState.CreatedAt
 	resolution, err := s.repo.ResolveIdentity(ctx, p, info)
 	if err != nil {
-		_ = s.audit.Write(ctx, audit.Event{Action: "broker_login_failed", TargetType: "identity_provider", TargetID: p.Code, IP: in.IP, UserAgent: in.UserAgent})
+		audit.Telemetry(ctx, s.audit, audit.Event{Action: "broker_login_failed", TargetType: "identity_provider", TargetID: p.Code, IP: in.IP, UserAgent: in.UserAgent})
 		return auth.LoginResult{}, "", err
 	}
 	u := resolution.User
 	if resolution.UserCreated {
-		_ = s.audit.Write(ctx, audit.Event{ActorUserID: &u.ID, Action: "user_created", TargetType: "user", TargetID: u.ID.String()})
+		audit.Telemetry(ctx, s.audit, audit.Event{ActorUserID: &u.ID, Action: "user_created", TargetType: "user", TargetID: u.ID.String()})
 	}
 	if resolution.IdentityCreated {
-		_ = s.audit.Write(ctx, audit.Event{ActorUserID: &u.ID, Action: "identity_linked", TargetType: "identity_provider", TargetID: p.Code})
+		audit.Telemetry(ctx, s.audit, audit.Event{ActorUserID: &u.ID, Action: "identity_linked", TargetType: "identity_provider", TargetID: p.Code})
 	}
 	res, err := s.auth.EstablishFederatedSession(ctx, u, in)
 	if err != nil {
 		return auth.LoginResult{}, "", err
 	}
-	_ = s.audit.Write(ctx, audit.Event{ActorUserID: &u.ID, Action: "broker_login_success", TargetType: "identity_provider", TargetID: p.Code, IP: in.IP, UserAgent: in.UserAgent})
+	audit.Telemetry(ctx, s.audit, audit.Event{ActorUserID: &u.ID, Action: "broker_login_success", TargetType: "identity_provider", TargetID: p.Code, IP: in.IP, UserAgent: in.UserAgent})
 	return res, loginState.ContinueURL, nil
 }
 
-func (s *Service) fetchIdentity(ctx context.Context, p Provider, code string) (IdentityClaims, error) {
+func (s *Service) fetchIdentity(ctx context.Context, p Provider, code string, nonceHash []byte) (IdentityClaims, error) {
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {code},
@@ -255,9 +272,17 @@ func (s *Service) fetchIdentity(ctx context.Context, p Provider, code string) (I
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	var tok struct {
 		AccessToken string `json:"access_token"`
+		IDToken     string `json:"id_token"`
 	}
 	if err := json.Unmarshal(body, &tok); err != nil || tok.AccessToken == "" {
 		return IdentityClaims{}, fmt.Errorf("token exchange failed: %s", resp.Status)
+	}
+	verifiedSubject := ""
+	if p.Type != "github" {
+		verifiedSubject, err = s.verifyExternalIDToken(ctx, p, tok.IDToken, nonceHash)
+		if err != nil {
+			return IdentityClaims{}, err
+		}
 	}
 	ureq, err := http.NewRequestWithContext(ctx, http.MethodGet, p.UserinfoURL, nil)
 	if err != nil {
@@ -275,14 +300,27 @@ func (s *Service) fetchIdentity(ctx context.Context, p Provider, code string) (I
 	}
 	ubody, _ := io.ReadAll(io.LimitReader(uresp.Body, 1<<20))
 	var m map[string]any
-	if err := json.Unmarshal(ubody, &m); err != nil {
+	decoder := json.NewDecoder(strings.NewReader(string(ubody)))
+	decoder.UseNumber()
+	if err := decoder.Decode(&m); err != nil {
 		return IdentityClaims{}, err
 	}
 	id := IdentityClaims{}
-	if v, ok := m["sub"].(string); ok {
-		id.Subject = v
-	} else if v, ok := m["id"]; ok { // GitHub returns a numeric id
-		id.Subject = fmt.Sprint(v)
+	if p.Type == "github" {
+		idNumber, ok := m["id"].(json.Number)
+		if !ok {
+			return IdentityClaims{}, ErrBrokerFailed
+		}
+		parsed, err := idNumber.Int64()
+		if err != nil || parsed <= 0 {
+			return IdentityClaims{}, ErrBrokerFailed
+		}
+		id.Subject = idNumber.String()
+	} else {
+		id.Subject, _ = m["sub"].(string)
+		if id.Subject != verifiedSubject {
+			return IdentityClaims{}, ErrBrokerFailed
+		}
 	}
 	if v, ok := m["email"].(string); ok {
 		id.Email = v

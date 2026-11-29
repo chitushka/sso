@@ -25,18 +25,13 @@ type PendingCreator interface {
 	CreatePending(ctx context.Context, u User, verificationTokenHash string, expiresAt time.Time) (User, error)
 }
 
-// TokenCacheInvalidator немедленно удаляет закэшированное состояние доступа.
-type TokenCacheInvalidator interface {
-	Invalidate(userID uuid.UUID)
-}
 type Service struct {
-	repo       Repository
-	pending    PendingCreator
-	passwords  PasswordHasher
-	audit      audit.Repository
-	tokenCache TokenCacheInvalidator
-	mail       ActivationMailer
-	issuer     string
+	repo      Repository
+	pending   PendingCreator
+	passwords PasswordHasher
+	audit     audit.Repository
+	mail      ActivationMailer
+	issuer    string
 }
 
 func NewService(repo Repository, pending PendingCreator, passwords PasswordHasher, audit audit.Repository) *Service {
@@ -47,9 +42,6 @@ func (s *Service) WithEmailActivation(mail ActivationMailer, issuer string) *Ser
 	s.issuer = strings.TrimRight(issuer, "/")
 	return s
 }
-
-// WithTokenCache подключает кэш состояния доступа к операциям смены статуса.
-func (s *Service) WithTokenCache(c TokenCacheInvalidator) *Service { s.tokenCache = c; return s }
 
 var ErrDeletedUserRestore = errors.New("deleted user cannot be restored through update")
 
@@ -89,9 +81,7 @@ func (s *Service) Create(ctx context.Context, in CreateUserInput, ip, ua string)
 	if err != nil && u.ID == uuid.Nil {
 		return User{}, err
 	}
-	if err := audit.Write(ctx, s.audit, audit.Event{Action: "user_created", TargetType: "user", TargetID: u.ID.String(), IP: ip, UserAgent: ua}); err != nil {
-		return User{}, err
-	}
+	audit.Telemetry(ctx, s.audit, audit.Event{Action: "user_created", TargetType: "user", TargetID: u.ID.String(), IP: ip, UserAgent: ua})
 	if err != nil {
 		return u, err
 	}
@@ -160,12 +150,7 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, in UpdateUserInput) 
 	if err != nil {
 		return User{}, err
 	}
-	if s.tokenCache != nil {
-		s.tokenCache.Invalidate(id)
-	}
-	if err := audit.Write(ctx, s.audit, audit.Event{Action: "user_updated", TargetType: "user", TargetID: id.String()}); err != nil {
-		return User{}, err
-	}
+	audit.Telemetry(ctx, s.audit, audit.Event{Action: "user_updated", TargetType: "user", TargetID: id.String()})
 	return u, nil
 }
 
@@ -179,8 +164,6 @@ func (s *Service) Delete(ctx context.Context, id uuid.UUID, ip, ua string) error
 	if _, err := s.repo.Update(ctx, u); err != nil {
 		return err
 	}
-	if s.tokenCache != nil {
-		s.tokenCache.Invalidate(id)
-	}
-	return audit.Write(ctx, s.audit, audit.Event{Action: "user_deleted", TargetType: "user", TargetID: id.String(), IP: ip, UserAgent: ua})
+	audit.Telemetry(ctx, s.audit, audit.Event{Action: "user_deleted", TargetType: "user", TargetID: id.String(), IP: ip, UserAgent: ua})
+	return nil
 }

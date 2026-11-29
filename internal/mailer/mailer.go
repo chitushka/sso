@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Mailer sends transactional mail (password reset, email verification).
+// Mailer отправляет письма восстановления и подтверждения email.
 type Mailer interface {
 	Send(ctx context.Context, to, subject, body string) error
 }
@@ -66,7 +66,14 @@ func (m *SMTPMailer) Send(ctx context.Context, to, subject, body string) error {
 	if err != nil {
 		return err
 	}
-	if err := conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
+	defer func() { _ = conn.Close() }()
+	stopCancellation := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopCancellation()
+	deadline := time.Now().Add(30 * time.Second)
+	if requestDeadline, ok := ctx.Deadline(); ok && requestDeadline.Before(deadline) {
+		deadline = requestDeadline
+	}
+	if err := conn.SetDeadline(deadline); err != nil {
 		_ = conn.Close()
 		return err
 	}

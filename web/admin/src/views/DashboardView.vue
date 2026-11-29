@@ -1,29 +1,19 @@
 <script setup>
 import { onMounted, ref } from 'vue'
+import { useAuthStore } from '../stores/auth'
 import api from '../api'
 import { useI18n } from 'vue-i18n'
 
 const counts = ref({ users: null, roles: null, clients: null, providers: null })
 const health = ref('unknown')
 const { t } = useI18n()
+const auth = useAuthStore()
 
 onMounted(async () => {
-  try {
-    const [users, roles, clients, providers] = await Promise.all([
-      api.get('/api/v1/users?limit=100'),
-      api.get('/api/v1/roles'),
-      api.get('/api/v1/oauth/clients'),
-      api.get('/api/v1/ldap/providers')
-    ])
-    counts.value = {
-      users: users.data.length,
-      roles: roles.data.length,
-      clients: clients.data.length,
-      providers: providers.data.length
-    }
-  } catch {
-    /* При ошибке отдельные карточки остаются пустыми. */
-  }
+  await Promise.all(cards.filter(c=>auth.can(c.permission)).map(async c=>{
+    try {const {data}=await api.get(c.endpoint);counts.value[c.key]=data.length}
+    catch {counts.value[c.key]=null}
+  }))
   try {
     await api.get('/health/ready')
     health.value = 'ready'
@@ -33,10 +23,10 @@ onMounted(async () => {
 })
 
 const cards = [
-  { to: '/users', title: t('dashboard.users'), key: 'users' },
-  { to: '/roles', title: t('dashboard.roles'), key: 'roles' },
-  { to: '/clients', title: t('dashboard.clients'), key: 'clients' },
-  { to: '/ldap', title: t('dashboard.providers'), key: 'providers' }
+  { to: '/users', title: t('dashboard.users'), key: 'users', permission:'users:read', endpoint:'/api/v1/users?limit=100' },
+  { to: '/roles', title: t('dashboard.roles'), key: 'roles', permission:'roles:read', endpoint:'/api/v1/roles' },
+  { to: '/clients', title: t('dashboard.clients'), key: 'clients', permission:'oauth_clients:read', endpoint:'/api/v1/oauth/clients' },
+  { to: '/ldap', title: t('dashboard.providers'), key: 'providers', permission:'ldap:read', endpoint:'/api/v1/ldap/providers' }
 ]
 </script>
 
@@ -46,7 +36,7 @@ const cards = [
     <span class="badge" :class="health === 'ready' ? 'bg-success' : 'bg-danger'">API {{ $t(`dashboard.${health === 'ready' ? 'ready' : health === 'not ready' ? 'notReady' : 'unknown'}`) }}</span>
   </div>
   <div class="row g-3">
-    <div v-for="c in cards" :key="c.to" class="col-md-3">
+    <div v-for="c in cards.filter(c=>auth.can(c.permission))" :key="c.to" class="col-md-3">
       <router-link :to="c.to" class="text-decoration-none">
         <div class="card text-center shadow-sm h-100">
           <div class="card-body">

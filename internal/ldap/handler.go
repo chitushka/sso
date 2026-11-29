@@ -60,9 +60,9 @@ func newProviderResponses(providers []Provider) []providerResponse {
 	}
 	return out
 }
-func RegisterRoutes(r chi.Router, svc *Service, bearerAuth func(http.Handler) http.Handler, require func(string, string) func(http.Handler) http.Handler) {
+func RegisterRoutes(r chi.Router, svc *Service, protectedAuth func(http.Handler) http.Handler, require func(string, string) func(http.Handler) http.Handler) {
 	r.Route("/api/v1/ldap/providers", func(r chi.Router) {
-		r.Use(bearerAuth)
+		r.Use(protectedAuth)
 		r.With(require("ldap", "read")).Get("/", func(w http.ResponseWriter, r *http.Request) {
 			out, err := svc.List(r.Context())
 			if err != nil {
@@ -79,6 +79,10 @@ func RegisterRoutes(r chi.Router, svc *Service, bearerAuth func(http.Handler) ht
 			}
 			out, err := svc.Create(r.Context(), p)
 			if err != nil {
+				if errors.Is(err, ErrActiveProviderConflict) {
+					httpx.Error(w, 409, "active_ldap_provider_exists")
+					return
+				}
 				if errors.Is(err, ErrTLSRequired) || errors.Is(err, ErrConflictingTLSModes) {
 					httpx.Error(w, 400, err.Error())
 					return
@@ -102,6 +106,10 @@ func RegisterRoutes(r chi.Router, svc *Service, bearerAuth func(http.Handler) ht
 			p.ID = id
 			out, err := svc.Update(r.Context(), p)
 			if err != nil {
+				if errors.Is(err, ErrActiveProviderConflict) {
+					httpx.Error(w, 409, "active_ldap_provider_exists")
+					return
+				}
 				if errors.Is(err, ErrTLSRequired) || errors.Is(err, ErrConflictingTLSModes) {
 					httpx.Error(w, 400, err.Error())
 					return
@@ -182,6 +190,18 @@ func RegisterRoutes(r chi.Router, svc *Service, bearerAuth func(http.Handler) ht
 				return
 			}
 			httpx.JSON(w, 200, map[string]string{"status": "deleted"})
+		})
+		r.With(require("ldap", "test")).Post("/{id}/test", func(w http.ResponseWriter, r *http.Request) {
+			id, err := uuid.Parse(chi.URLParam(r, "id"))
+			if err != nil {
+				httpx.Error(w, 400, "invalid id")
+				return
+			}
+			if err := svc.TestSaved(r.Context(), id); err != nil {
+				httpx.Error(w, 400, "connection test failed")
+				return
+			}
+			httpx.JSON(w, 200, map[string]string{"status": "ok"})
 		})
 		r.With(require("ldap", "test")).Post("/test", func(w http.ResponseWriter, r *http.Request) {
 			var p Provider

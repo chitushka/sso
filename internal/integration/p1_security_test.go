@@ -222,7 +222,10 @@ func TestP1DeletingOAuthClientDoesNotRestoreGrants(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := f.repo.SaveConsent(ctx, oauth.UserConsent{UserID: f.user.ID, ClientID: f.client.ClientID, Scopes: "openid profile"}); err != nil {
+			if err := func() error {
+				_, err := f.pool.Exec(ctx, `INSERT INTO user_consents(user_id,client_id,scopes) VALUES($1,$2,'openid profile')`, f.user.ID, f.client.ClientID)
+				return err
+			}(); err != nil {
 				t.Fatal(err)
 			}
 			if err := f.repo.DeleteClient(ctx, f.client.ID); err != nil {

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/chitushka/sso/internal/users"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 )
 
@@ -40,8 +39,8 @@ func TestProtectedAuthCookieRequiresCSRFForWrites(t *testing.T) {
 	userID := uuid.New()
 	userRepo := &memUsers{u: users.User{ID: userID, Username: "admin", Status: users.StatusActive}}
 	sessions := cookieSessions{session: Session{UserID: userID, ExpiresAt: time.Now().Add(time.Hour)}}
-	handler := ProtectedAuth(nil, sessions, userRepo, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if ClaimsFromContext(r.Context()).UserID != userID.String() {
+	handler := ProtectedAuth(sessions, userRepo)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if IdentityFromContext(r.Context()).UserID != userID.String() {
 			t.Fatal("пользователь сессии не добавлен в контекст")
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -97,7 +96,7 @@ func TestProtectedAuthRejectsRevokedAndExpiredCookieSessions(t *testing.T) {
 		"истёкшая":   {UserID: userID, ExpiresAt: now.Add(-time.Second)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			handler := ProtectedAuth(nil, cookieSessions{session: session}, userRepo, nil)(next)
+			handler := ProtectedAuth(cookieSessions{session: session}, userRepo)(next)
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
 			req.AddCookie(&http.Cookie{Name: "sso_session", Value: "opaque"})
 			w := httptest.NewRecorder()
@@ -113,24 +112,17 @@ func TestProtectedAuthRejectsRevokedAndExpiredCookieSessions(t *testing.T) {
 	}
 }
 
-func TestProtectedAuthPreservesAdminBearerTokens(t *testing.T) {
-	userID := uuid.New()
-	issuedAt := time.Now().Add(-time.Minute)
-	verifier := stubAccessVerifier{adminToken: "admin-token", claims: &Claims{
-		UserID: userID.String(), TokenType: TokenTypeAdminAccess,
-		RegisteredClaims: jwt.RegisteredClaims{IssuedAt: jwt.NewNumericDate(issuedAt)},
-	}}
-	handler := ProtectedAuth(verifier, nil, nil, stubChecker{active: true})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if ClaimsFromContext(r.Context()).UserID != userID.String() {
-			t.Fatal("bearer claims не добавлены в контекст")
-		}
-		w.WriteHeader(http.StatusOK)
+func TestProtectedAuthRejectsBearerEvenWithValidCookie(t *testing.T) {
+	id := uuid.New()
+	handler := ProtectedAuth(cookieSessions{session: Session{UserID: id, ExpiresAt: time.Now().Add(time.Hour)}}, &memUsers{u: users.User{ID: id, Status: users.StatusActive}})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("Bearer принят административным API")
 	}))
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
-	req.Header.Set("Authorization", "Bearer admin-token")
+	req.Header.Set("Authorization", "Bearer old-admin-token")
+	req.AddCookie(&http.Cookie{Name: "sso_session", Value: "opaque"})
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("admin bearer token отклонён: status=%d", w.Code)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatal(w.Code)
 	}
 }

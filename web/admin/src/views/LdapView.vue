@@ -1,10 +1,12 @@
 <script setup>
 import { onMounted, ref } from 'vue'
+import { useAuthStore } from '../stores/auth'
 import api, { apiError } from '../api'
 import { useI18n } from 'vue-i18n'
 
 const providers = ref([])
 const { t } = useI18n()
+const auth = useAuthStore()
 const error = ref('')
 const notice = ref('')
 const formOpen = ref(false)
@@ -40,7 +42,7 @@ async function openMappings(p) {
   try {
     const [m, g] = await Promise.all([
       api.get(`/api/v1/ldap/providers/${p.id}/group-mappings`),
-      api.get('/api/v1/groups')
+      auth.can('groups:read') ? api.get('/api/v1/groups') : Promise.resolve({data:[]})
     ])
     mappings.value = m.data
     groups.value = g.data
@@ -118,7 +120,8 @@ async function test() {
   error.value = ''
   notice.value = ''
   try {
-    await api.post('/api/v1/ldap/providers/test', form.value)
+    if (editingId.value) { await api.post(`/api/v1/ldap/providers/${editingId.value}/test`) }
+    else { await api.post('/api/v1/ldap/providers/test', form.value) }
     notice.value = t('ldap.connectionOK')
   } catch (e) {
     error.value = t('ldap.connectionFailed', { error: apiError(e) })
@@ -140,8 +143,9 @@ async function remove(p) {
 <template>
   <div class="d-flex justify-content-between align-items-center mb-3">
     <h3 class="mb-0">{{ $t('ldap.title') }}</h3>
-    <button class="btn btn-primary btn-sm" @click="openCreate">{{ $t('ldap.create') }}</button>
+    <button class="btn btn-primary btn-sm" v-if="auth.can('ldap:create')" @click="openCreate">{{ $t('ldap.create') }}</button>
   </div>
+  <p class="text-muted small">Одновременно может быть включён один LDAP-провайдер. Для переключения сначала отключите текущий каталог.</p>
   <div v-if="error" class="alert alert-danger py-2">{{ error }}</div>
   <div v-if="notice" class="alert alert-success py-2">{{ notice }}</div>
 
@@ -168,7 +172,7 @@ async function remove(p) {
       <div class="col-md-2"><label class="form-label small">{{ $t('ldap.groupAttr') }}</label><input v-model="form.group_attribute" class="form-control" placeholder="memberOf" /></div>
       <div class="col-12 d-flex gap-2">
         <button class="btn btn-success">{{ $t('common.save') }}</button>
-        <button type="button" class="btn btn-outline-primary" @click="test">{{ $t('ldap.test') }}</button>
+        <button type="button" class="btn btn-outline-primary" v-if="auth.can('ldap:test')" @click="test">{{ editingId ? 'Проверить сохранённое подключение' : $t('ldap.test') }}</button>
         <button type="button" class="btn btn-outline-secondary" @click="formOpen = false">{{ $t('common.cancel') }}</button>
       </div>
     </div>
@@ -186,8 +190,8 @@ async function remove(p) {
           <td><span class="badge" :class="p.enabled ? 'bg-success' : 'bg-secondary'">{{ p.enabled ? $t('common.yes') : $t('common.no') }}</span></td>
           <td class="text-end">
             <button class="btn btn-outline-primary btn-sm me-1" @click="openMappings(p)">{{ $t('ldap.mappings') }}</button>
-            <button class="btn btn-outline-secondary btn-sm me-1" @click="openEdit(p)">{{ $t('common.edit') }}</button>
-            <button class="btn btn-outline-danger btn-sm" @click="remove(p)">{{ $t('common.delete') }}</button>
+            <button class="btn btn-outline-secondary btn-sm me-1" v-if="auth.can('ldap:update')" @click="openEdit(p)">{{ $t('common.edit') }}</button>
+            <button class="btn btn-outline-danger btn-sm" v-if="auth.can('ldap:delete')" @click="remove(p)">{{ $t('common.delete') }}</button>
           </td>
         </tr>
         <tr v-if="mappingsFor === p.id">
@@ -199,11 +203,11 @@ async function remove(p) {
                   <tr v-for="m in mappings" :key="m.id">
                     <td class="small font-monospace">{{ m.ldap_group }}</td>
                     <td class="small">→ <code>{{ groupCode(m.group_id) }}</code></td>
-                    <td class="text-end"><button class="btn btn-outline-danger btn-sm" @click="removeMapping(p.id, m.id)">{{ $t('common.remove') }}</button></td>
+                    <td class="text-end"><button class="btn btn-outline-danger btn-sm" v-if="auth.can('ldap:update')" @click="removeMapping(p.id, m.id)">{{ $t('common.remove') }}</button></td>
                   </tr>
                 </tbody>
               </table>
-              <form class="row g-2" @submit.prevent="addMapping(p.id)">
+              <form class="row g-2" v-if="auth.can('ldap:update') && auth.can('groups:read')" @submit.prevent="addMapping(p.id)">
                 <div class="col-md-6"><input v-model="newMapping.ldap_group" class="form-control form-control-sm" placeholder="CN=Admins,OU=Groups,DC=example,DC=org" required /></div>
                 <div class="col-md-4">
                   <select v-model="newMapping.group_id" class="form-select form-select-sm" required>
