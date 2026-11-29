@@ -198,7 +198,11 @@ func RegisterRoutes(r chi.Router, svc *Service, bearerAuth func(http.Handler) ht
 		http.Redirect(w, r, out.Redirect, http.StatusFound)
 	})
 	logout := func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		httpx.NoStore(w)
+		if err := r.ParseForm(); err != nil {
+			oauthError(w, 400, "invalid_request", "invalid form")
+			return
+		}
 		param := func(key string) string {
 			if v := r.Form.Get(key); v != "" {
 				return v
@@ -207,7 +211,11 @@ func RegisterRoutes(r chi.Router, svc *Service, bearerAuth func(http.Handler) ht
 		}
 		redirect, err := svc.Logout(r.Context(), LogoutInput{IDTokenHint: param("id_token_hint"), PostLogoutRedirectURI: param("post_logout_redirect_uri"), State: param("state"), SessionToken: sessionCookie(r)})
 		if err != nil {
-			oauthError(w, 400, "invalid_request", err.Error())
+			if errors.Is(err, ErrInvalidRedirect) || errors.Is(err, ErrInvalidLogoutHint) {
+				oauthError(w, 400, "invalid_request", err.Error())
+			} else {
+				oauthError(w, 503, "temporarily_unavailable", "logout could not be completed")
+			}
 			return
 		}
 		http.SetCookie(w, &http.Cookie{Name: "sso_session", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: httpx.IsHTTPS(r), SameSite: http.SameSiteLaxMode})

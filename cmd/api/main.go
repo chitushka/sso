@@ -22,6 +22,9 @@ var version = "dev"
 
 func main() {
 	if len(os.Args) > 1 {
+		if len(os.Args) == 2 && os.Args[1] == "bootstrap-admin" {
+			os.Exit(runBootstrapAdmin())
+		}
 		if len(os.Args) == 2 && os.Args[1] == "rotate-encryption-key" {
 			os.Exit(runEncryptionKeyRotation())
 		}

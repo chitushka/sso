@@ -1,15 +1,23 @@
 <script setup>
 import { useRoute, useRouter } from 'vue-router'
+import { ref } from 'vue'
+import { apiError } from './api'
 import { useAuthStore } from './stores/auth'
 
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const appVersion = import.meta.env.VITE_APP_VERSION || 'dev'
+const logoutError = ref('')
 
 async function signOut() {
-  await auth.logout()
-  router.push('/login')
+  logoutError.value = ''
+  try {
+    await auth.logout()
+    router.push('/login')
+  } catch (e) {
+    logoutError.value = apiError(e)
+  }
 }
 </script>
 
@@ -29,6 +37,7 @@ async function signOut() {
     <button class="btn btn-outline-light btn-sm" @click="signOut">{{ $t('app.signOut') }}</button>
   </nav>
   <main class="container py-4">
+    <div v-if="logoutError" class="alert alert-danger">{{ logoutError }}</div>
     <router-view />
   </main>
 </template>

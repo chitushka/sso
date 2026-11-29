@@ -138,8 +138,8 @@ type grantSigningGate struct {
 	reached, release chan struct{}
 }
 
-func (g grantSigningGate) IssueOAuthAccessToken(ctx context.Context, u users.User, clientID, scope string) (string, time.Time, error) {
-	raw, expiry, err := g.JWTIssuer.IssueOAuthAccessToken(ctx, u, clientID, scope)
+func (g grantSigningGate) IssueOAuthAccessToken(ctx context.Context, u users.User, clientID, scope string, clientInstanceID uuid.UUID) (string, time.Time, error) {
+	raw, expiry, err := g.JWTIssuer.IssueOAuthAccessToken(ctx, u, clientID, scope, clientInstanceID)
 	close(g.reached)
 	<-g.release
 	return raw, expiry, err
@@ -419,7 +419,7 @@ func TestOAuthAuthorizationRechecksSession(t *testing.T) {
 
 type failedGrantSigner struct{ auth.JWTIssuer }
 
-func (failedGrantSigner) IssueOAuthAccessToken(context.Context, users.User, string, string) (string, time.Time, error) {
+func (failedGrantSigner) IssueOAuthAccessToken(context.Context, users.User, string, string, uuid.UUID) (string, time.Time, error) {
 	return "", time.Time{}, errors.New("тестовый отказ подписи")
 }
 

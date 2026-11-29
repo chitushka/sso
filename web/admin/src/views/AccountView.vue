@@ -63,8 +63,9 @@ async function revokeAllSessions() {
   if (!confirm(t('account.confirmSignOut'))) return
   try {
     await api.delete('/api/v1/auth/sessions')
-  } finally {
     window.location.href = '/login'
+  } catch (e) {
+    error.value = apiError(e)
   }
 }
 

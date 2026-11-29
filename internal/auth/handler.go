@@ -26,7 +26,7 @@ func RegisterRoutes(r chi.Router, svc *Service, userRepo users.Repository, sessi
 			}
 			res, err := svc.Login(r.Context(), LoginInput{Username: req.Username, Password: req.Password, IP: httpx.ClientIP(r), UserAgent: r.UserAgent()})
 			if err != nil {
-				if errors.Is(err, ErrLoginLimiterUnavailable) {
+				if errors.Is(err, ErrLoginLimiterUnavailable) || errors.Is(err, ErrExternalAuthenticationUnavailable) {
 					w.Header().Set("Retry-After", "60")
 					httpx.Error(w, 503, "login temporarily unavailable")
 					return
@@ -58,7 +58,10 @@ func RegisterRoutes(r chi.Router, svc *Service, userRepo users.Repository, sessi
 					httpx.Error(w, 403, "invalid csrf token")
 					return
 				}
-				_ = svc.Logout(r.Context(), c.Value)
+				if err := svc.Logout(r.Context(), c.Value); err != nil {
+					httpx.Error(w, http.StatusServiceUnavailable, "logout temporarily unavailable")
+					return
+				}
 			}
 			ClearSessionCookies(w, r)
 			httpx.JSON(w, 200, map[string]string{"status": "logged_out"})

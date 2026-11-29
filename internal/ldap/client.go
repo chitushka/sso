@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"fmt"
 	"net"
 	"strconv"
 	"strings"
@@ -166,10 +165,13 @@ func (c *Client) Authenticate(ctx context.Context, p Provider, username, passwor
 		return Identity{}, operationError(ctx, err)
 	}
 	if len(res.Entries) != 1 {
-		return Identity{}, fmt.Errorf("ldap user not found")
+		return Identity{}, ErrInvalidCredentials
 	}
 	e := res.Entries[0]
 	if err := conn.Bind(e.DN, password); err != nil {
+		if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
+			return Identity{}, ErrInvalidCredentials
+		}
 		return Identity{}, operationError(ctx, err)
 	}
 	email := e.GetAttributeValue(p.EmailAttribute)

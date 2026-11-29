@@ -14,6 +14,7 @@ import (
 	"github.com/chitushka/sso/internal/account"
 	"github.com/chitushka/sso/internal/audit"
 	"github.com/chitushka/sso/internal/auth"
+	"github.com/chitushka/sso/internal/middleware"
 	"github.com/chitushka/sso/internal/oidc"
 	"github.com/chitushka/sso/internal/secrets"
 	"github.com/chitushka/sso/internal/storage"
@@ -59,7 +60,7 @@ func newLoginFixture(t *testing.T, withMFA bool) *loginFixture {
 		t.Fatal(err)
 	}
 	encryptor := secrets.NewAESGCM(testEncryptionKey)
-	f.account = account.NewService(f.users, f.credentials, account.NewPostgresRecoveryCodeRepository(pool), f.hasher, encryptor, &captureMailer{}, f.audit, "http://localhost:8080")
+	f.account = account.NewService(f.users, f.credentials, account.NewPostgresRecoveryCodeRepository(pool), f.hasher, encryptor, &captureMailer{}, f.audit, "http://localhost:8080", middleware.NewPostgresTokenBucketLimiter(pool, account.MFASettingsRate, account.MFASettingsBurst))
 	f.issuer = oidc.NewService("http://localhost:8080", oidc.NewPostgresKeyStore(pool, encryptor))
 	if withMFA {
 		encrypted, err := encryptor.Encrypt("JBSWY3DPEHPK3PXP")
@@ -104,7 +105,11 @@ func (f *loginFixture) revoke(t *testing.T, action string) {
 		}
 	case "сброс пароля":
 		resetToken := uuid.NewString()
-		if err := f.credentials.Create(ctx, f.user.ID, account.PurposePasswordReset, account.HashToken(resetToken), time.Now().Add(time.Hour)); err != nil {
+		current, err := f.users.FindByID(ctx, f.user.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.credentials.CreatePasswordReset(ctx, account.CredentialOwner{UserID: current.ID, Email: current.Email, AuthVersion: current.AuthVersion}, account.HashToken(resetToken), time.Now().Add(time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 		if err := f.account.ResetPassword(ctx, resetToken, replacementPassword, "", ""); err != nil {

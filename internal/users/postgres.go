@@ -70,8 +70,8 @@ func (r *PostgresRepository) createPending(ctx context.Context, tx pgx.Tx, u Use
 		}
 		return User{}, err
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO one_time_tokens(user_id,purpose,token_hash,expires_at)
-		VALUES($1,'email_verify',$2,$3)`, out.ID, tokenHash, expiresAt); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO one_time_tokens(user_id,purpose,token_hash,expires_at,email,auth_version)
+		VALUES($1,'email_verify',$2,$3,$4,$5)`, out.ID, tokenHash, expiresAt, out.Email, out.AuthVersion); err != nil {
 		return User{}, err
 	}
 	return out, tx.Commit(ctx)

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net/url"
 	"strings"
 	"time"
@@ -49,13 +50,14 @@ type Service struct {
 }
 
 var (
-	ErrInvalidClient   = errors.New("invalid client credentials")
-	ErrInvalidScope    = errors.New("invalid_scope")
-	ErrInvalidGrant    = errors.New("invalid_grant")
-	ErrConsentRequired = errors.New("consent_required")
-	ErrInvalidRedirect = errors.New("invalid post_logout_redirect_uri")
-	ErrLoginRequired   = errors.New("login required")
-	ErrRefreshReuse    = errors.New("refresh token reused")
+	ErrInvalidClient     = errors.New("invalid client credentials")
+	ErrInvalidScope      = errors.New("invalid_scope")
+	ErrInvalidGrant      = errors.New("invalid_grant")
+	ErrConsentRequired   = errors.New("consent_required")
+	ErrInvalidRedirect   = errors.New("invalid post_logout_redirect_uri")
+	ErrLoginRequired     = errors.New("login required")
+	ErrRefreshReuse      = errors.New("refresh token reused")
+	ErrInvalidLogoutHint = errors.New("invalid logout hint")
 )
 
 func NewService(repo Repository, users users.Repository, sessions auth.SessionRepository, tokens auth.JWTIssuer, audit audit.Repository, secrets auth.PasswordHasher) *Service {
@@ -213,7 +215,7 @@ func (s *Service) issueAuthorization(ctx context.Context, c Client, userID uuid.
 	if err != nil {
 		return AuthorizeResult{}, err
 	}
-	_, err = s.repo.CreateCode(ctx, AuthorizationCode{CodeHash: hash, ClientID: c.ClientID, UserID: userID, SessionHash: auth.HashSessionToken(in.SessionToken), RedirectURI: in.RedirectURI, Scope: in.Scope, CodeChallenge: in.CodeChallenge, CodeChallengeMethod: in.CodeChallengeMethod, Nonce: in.Nonce, ExpiresAt: time.Now().Add(5 * time.Minute)})
+	_, err = s.repo.CreateCode(ctx, AuthorizationCode{ClientInstanceID: c.ID, CodeHash: hash, ClientID: c.ClientID, UserID: userID, SessionHash: auth.HashSessionToken(in.SessionToken), RedirectURI: in.RedirectURI, Scope: in.Scope, CodeChallenge: in.CodeChallenge, CodeChallengeMethod: in.CodeChallengeMethod, Nonce: in.Nonce, ExpiresAt: time.Now().Add(5 * time.Minute)})
 	if err != nil {
 		return AuthorizeResult{}, err
 	}
@@ -387,6 +389,20 @@ func (s *Service) clientCredentialsGrant(ctx context.Context, in TokenInput) (To
 	if err != nil {
 		return TokenResult{}, err
 	}
+	// Подпись может занять время: проверяем, что клиент и его права ещё действуют.
+	current, err := s.repo.FindClientByID(ctx, c.ID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return TokenResult{}, ErrInvalidClient
+	}
+	if err != nil {
+		return TokenResult{}, err
+	}
+	if !current.Enabled || current.Type != ClientConfidential || current.ClientID != c.ClientID || current.ClientSecretHash == nil || c.ClientSecretHash == nil || *current.ClientSecretHash != *c.ClientSecretHash {
+		return TokenResult{}, ErrInvalidClient
+	}
+	if err := validateScope(in.Scope, current.AllowedScopes); err != nil {
+		return TokenResult{}, err
+	}
 	return TokenResult{AccessToken: access, TokenType: "Bearer", ExpiresIn: int64(time.Until(exp).Seconds()), Scope: in.Scope}, nil
 }
 func (s *Service) authenticateClient(ctx context.Context, clientID, clientSecret string) (Client, error) {
@@ -429,6 +445,9 @@ func (s *Service) codeGrant(ctx context.Context, in TokenInput) (TokenResult, er
 	if code.ClientID != in.ClientID || code.RedirectURI != in.RedirectURI {
 		return TokenResult{}, ErrInvalidGrant
 	}
+	if err := validateScope(code.Scope, c.AllowedScopes); err != nil {
+		return TokenResult{}, err
+	}
 	if code.CodeChallenge != "" && !VerifyPKCES256(in.CodeVerifier, code.CodeChallenge) {
 		return TokenResult{}, ErrInvalidGrant
 	}
@@ -462,6 +481,9 @@ func (s *Service) refreshGrant(ctx context.Context, in TokenInput) (TokenResult,
 	if rt.ClientID != c.ClientID {
 		return TokenResult{}, ErrInvalidGrant
 	}
+	if err := validateScope(rt.Scope, c.AllowedScopes); err != nil {
+		return TokenResult{}, err
+	}
 	if rt.RevokedAt != nil || !time.Now().Before(rt.ExpiresAt) {
 		return TokenResult{}, ErrInvalidGrant
 	}
@@ -478,7 +500,7 @@ func (s *Service) refreshGrant(ctx context.Context, in TokenInput) (TokenResult,
 	return s.issue(ctx, u, c, rt.Scope, "", rt.CreatedAt, rt.FamilyID, in.GrantType, hashCode(in.RefreshToken))
 }
 func (s *Service) issue(ctx context.Context, u users.User, c Client, scope, nonce string, authTime time.Time, family uuid.UUID, grantType, sourceHash string) (TokenResult, error) {
-	access, exp, err := s.tokens.IssueOAuthAccessToken(ctx, u, c.ClientID, scope)
+	access, exp, err := s.tokens.IssueOAuthAccessToken(ctx, u, c.ClientID, scope, c.ID)
 	if err != nil {
 		return TokenResult{}, err
 	}
@@ -495,7 +517,7 @@ func (s *Service) issue(ctx context.Context, u users.User, c Client, scope, nonc
 	}
 	// Подпись не удерживает блокировки. Исходный grant потребляется вместе
 	// с записью результата только после окончательной проверки в транзакции.
-	err = s.repo.ExchangeGrant(ctx, GrantExchange{GrantType: grantType, SourceHash: sourceHash, ClientSecretHash: c.ClientSecretHash,
+	err = s.repo.ExchangeGrant(ctx, GrantExchange{ClientInstanceID: c.ID, GrantType: grantType, SourceHash: sourceHash, ClientSecretHash: c.ClientSecretHash,
 		RefreshToken: RefreshToken{TokenHash: refreshHash, FamilyID: family, UserID: u.ID, ClientID: c.ClientID, AuthVersion: u.AuthVersion, Scope: scope, ExpiresAt: time.Now().Add(s.refreshTTL)}})
 	if err != nil {
 		if errors.Is(err, ErrRefreshReuse) {
@@ -514,28 +536,61 @@ type LogoutInput struct{ IDTokenHint, PostLogoutRedirectURI, State, SessionToken
 // and validates post_logout_redirect_uri against the client's registered list.
 func (s *Service) Logout(ctx context.Context, in LogoutInput) (redirect string, err error) {
 	var userID *uuid.UUID
+	var sessionHash string
 	if in.SessionToken != "" {
-		hash := auth.HashSessionToken(in.SessionToken)
-		if sess, serr := s.sessions.FindByTokenHash(ctx, hash); serr == nil {
-			_ = s.sessions.RevokeByTokenHash(ctx, hash)
+		sessionHash = auth.HashSessionToken(in.SessionToken)
+		if sess, serr := s.sessions.FindByTokenHash(ctx, sessionHash); serr == nil {
 			userID = &sess.UserID
+		} else if !errors.Is(serr, storage.ErrNotFound) {
+			return "", serr
 		}
 	}
 	var client *Client
 	var sub string
-	if in.IDTokenHint != "" && s.idVerifier != nil {
-		if tokenSub, clientID, verr := s.idVerifier.VerifyIDToken(ctx, in.IDTokenHint); verr == nil {
-			sub = tokenSub
-			if uid, perr := uuid.Parse(tokenSub); perr == nil && userID == nil {
-				userID = &uid
-			}
-			if c, cerr := s.repo.FindClientByClientID(ctx, clientID); cerr == nil {
-				client = &c
-			}
+	if in.IDTokenHint != "" {
+		if s.idVerifier == nil {
+			return "", ErrInvalidLogoutHint
 		}
+		tokenSub, clientID, verr := s.idVerifier.VerifyIDToken(ctx, in.IDTokenHint)
+		if verr != nil {
+			return "", ErrInvalidLogoutHint
+		}
+		uid, perr := uuid.Parse(tokenSub)
+		if perr != nil || (userID != nil && *userID != uid) {
+			return "", ErrInvalidLogoutHint
+		}
+		c, cerr := s.repo.FindClientByClientID(ctx, clientID)
+		if errors.Is(cerr, storage.ErrNotFound) {
+			return "", ErrInvalidLogoutHint
+		}
+		if cerr != nil {
+			return "", cerr
+		}
+		if !c.Enabled {
+			return "", ErrInvalidLogoutHint
+		}
+		sub, userID, client = tokenSub, &uid, &c
+	}
+	// Ошибочный redirect не должен вызывать частичный выход.
+	if in.PostLogoutRedirectURI != "" {
+		if client == nil || !contains(client.PostLogoutRedirectURIs, in.PostLogoutRedirectURI) {
+			return "", ErrInvalidRedirect
+		}
+		u, perr := url.Parse(in.PostLogoutRedirectURI)
+		if perr != nil {
+			return "", ErrInvalidRedirect
+		}
+		if in.State != "" {
+			q := u.Query()
+			q.Set("state", in.State)
+			u.RawQuery = q.Encode()
+		}
+		redirect = u.String()
 	}
 	if userID != nil {
-		_ = s.repo.RevokeRefreshTokensByUser(ctx, *userID)
+		if err := s.repo.RevokeForLogout(ctx, *userID, sessionHash); err != nil {
+			return "", err
+		}
 		_ = s.audit.Write(ctx, audit.Event{ActorUserID: userID, Action: "logout", TargetType: "user", TargetID: userID.String()})
 		if sub == "" {
 			sub = userID.String()
@@ -546,25 +601,13 @@ func (s *Service) Logout(ctx context.Context, in LogoutInput) (redirect string, 
 		go func() {
 			nctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_ = notifier.SendBackchannelLogout(nctx, sub, clientID, uri)
+			if err := notifier.SendBackchannelLogout(nctx, sub, clientID, uri); err != nil {
+				slog.Warn("Не удалось доставить back-channel logout", "client_id", clientID)
+				_ = s.audit.Write(nctx, audit.Event{ActorUserID: userID, Action: "backchannel_logout_failed", TargetType: "oauth_client", TargetID: clientID})
+			}
 		}()
 	}
-	if in.PostLogoutRedirectURI == "" {
-		return "", nil
-	}
-	if client == nil || !contains(client.PostLogoutRedirectURIs, in.PostLogoutRedirectURI) {
-		return "", ErrInvalidRedirect
-	}
-	u, perr := url.Parse(in.PostLogoutRedirectURI)
-	if perr != nil {
-		return "", ErrInvalidRedirect
-	}
-	if in.State != "" {
-		q := u.Query()
-		q.Set("state", in.State)
-		u.RawQuery = q.Encode()
-	}
-	return u.String(), nil
+	return redirect, nil
 }
 
 type ConsentInfo struct {
@@ -698,7 +741,8 @@ type IntrospectInput struct{ Token, ClientID, ClientSecret string }
 
 // Introspect implements RFC 7662 for refresh tokens (stored) and access tokens (JWT).
 func (s *Service) Introspect(ctx context.Context, in IntrospectInput) (map[string]any, error) {
-	if _, err := s.authenticateClient(ctx, in.ClientID, in.ClientSecret); err != nil {
+	c, err := s.authenticateClient(ctx, in.ClientID, in.ClientSecret)
+	if err != nil {
 		return nil, err
 	}
 	inactive := map[string]any{"active": false}
@@ -710,6 +754,9 @@ func (s *Service) Introspect(ctx context.Context, in IntrospectInput) (map[strin
 	}
 	if s.verifier != nil {
 		if claims, err := s.verifier.VerifyOAuthAccessToken(ctx, in.Token, in.ClientID); err == nil {
+			if claims.ClientInstanceID != c.ID.String() {
+				return inactive, nil
+			}
 			if claims.TokenType == auth.TokenTypeOAuthAccess {
 				userID, parseErr := uuid.Parse(claims.UserID)
 				if parseErr != nil {

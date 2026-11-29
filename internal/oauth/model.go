@@ -47,6 +47,7 @@ type RefreshToken struct {
 	AuthVersion int64
 }
 type AuthorizationCode struct {
+	ClientInstanceID    uuid.UUID
 	ID                  uuid.UUID
 	CodeHash            string
 	ClientID            string
@@ -67,6 +68,7 @@ type AuthorizationCode struct {
 // GrantExchange атомарно заменяет исходный grant новым refresh-токеном.
 // Хеш секрета клиента — снимок успешно проверенных учётных данных клиента.
 type GrantExchange struct {
+	ClientInstanceID uuid.UUID
 	GrantType        string
 	SourceHash       string
 	ClientSecretHash *string

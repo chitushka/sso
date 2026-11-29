@@ -17,7 +17,7 @@ func (r *PostgresRepository) Write(ctx context.Context, e Event) error {
 	return err
 }
 func (r *PostgresRepository) List(ctx context.Context, f Filter) ([]Event, error) {
-	q := `SELECT id,actor_user_id,action,target_type,target_id,ip,user_agent,created_at FROM audit_logs WHERE 1=1`
+	q := `SELECT id,actor_user_id,action,target_type,target_id,coalesce(ip,''),coalesce(user_agent,''),created_at FROM audit_logs WHERE 1=1`
 	args := []any{}
 	if f.ActorUserID != nil {
 		args = append(args, *f.ActorUserID)

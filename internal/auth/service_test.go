@@ -67,7 +67,7 @@ type memTokens struct{}
 func (memTokens) Issue(_ context.Context, _ users.User) (string, time.Time, error) {
 	return "jwt", time.Now().Add(15 * time.Minute), nil
 }
-func (memTokens) IssueOAuthAccessToken(_ context.Context, _ users.User, _, _ string) (string, time.Time, error) {
+func (memTokens) IssueOAuthAccessToken(_ context.Context, _ users.User, _, _ string, _ uuid.UUID) (string, time.Time, error) {
 	return "jwt", time.Now().Add(15 * time.Minute), nil
 }
 func (memTokens) IssueClientCredentialsToken(_ context.Context, _ users.User, _, _ string) (string, time.Time, error) {

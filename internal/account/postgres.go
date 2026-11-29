@@ -2,9 +2,12 @@ package account
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"github.com/chitushka/sso/internal/storage"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -13,9 +16,26 @@ type PostgresTokenRepository struct{ pool *pgxpool.Pool }
 func NewPostgresTokenRepository(pool *pgxpool.Pool) *PostgresTokenRepository {
 	return &PostgresTokenRepository{pool: pool}
 }
-func (r *PostgresTokenRepository) Create(ctx context.Context, userID uuid.UUID, purpose, tokenHash string, expiresAt time.Time) error {
-	_, err := r.pool.Exec(ctx, `INSERT INTO one_time_tokens(user_id,purpose,token_hash,expires_at) VALUES($1,$2,$3,$4)`, userID, purpose, tokenHash, expiresAt)
-	return err
+func (r *PostgresTokenRepository) CreatePasswordReset(ctx context.Context, owner CredentialOwner, tokenHash string, expiresAt time.Time) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var id uuid.UUID
+	err = tx.QueryRow(ctx, `SELECT id FROM users WHERE id=$1 AND email=$2 AND auth_version=$3
+		AND status='active' AND source='local' FOR UPDATE`, owner.UserID, owner.Email, owner.AuthVersion).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storage.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO one_time_tokens(user_id,purpose,token_hash,expires_at,email,auth_version)
+		VALUES($1,$2,$3,$4,$5,$6)`, owner.UserID, PurposePasswordReset, tokenHash, expiresAt, owner.Email, owner.AuthVersion); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 type PostgresRecoveryCodeRepository struct{ pool *pgxpool.Pool }

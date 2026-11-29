@@ -207,7 +207,7 @@ func TestAccessTokensUseRotatingRSAKeysAndStrictClaims(t *testing.T) {
 		t.Fatal("admin token must not be accepted by an OAuth resource server")
 	}
 
-	oauthToken, _, err := svc.IssueOAuthAccessToken(ctx, u, "web-app", "openid profile")
+	oauthToken, _, err := svc.IssueOAuthAccessToken(ctx, u, "web-app", "openid profile", uuid.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestAccessTokensUseRotatingRSAKeysAndStrictClaims(t *testing.T) {
 		t.Fatal("OAuth token must not be accepted by the admin API")
 	}
 	foreignIssuer := NewService("https://other-issuer.example.com", ks)
-	foreignToken, _, err := foreignIssuer.IssueOAuthAccessToken(ctx, u, "web-app", "openid")
+	foreignToken, _, err := foreignIssuer.IssueOAuthAccessToken(ctx, u, "web-app", "openid", uuid.New())
 	if err != nil {
 		t.Fatal(err)
 	}

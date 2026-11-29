@@ -19,7 +19,7 @@ api.interceptors.response.use(
   (err) => {
     const status = err.response?.status
     const onLoginPage = window.location.pathname.startsWith('/login')
-    if (status === 401 && !onLoginPage && !err.config?.url?.includes('/auth/login')) {
+    if (status === 401 && !err.config?.skipAuthRedirect && !onLoginPage && !err.config?.url?.includes('/auth/login')) {
 		window.location.href = '/login?continue=' + encodeURIComponent(window.location.pathname + window.location.search)
     }
     return Promise.reject(err)

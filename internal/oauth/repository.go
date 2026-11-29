@@ -23,6 +23,7 @@ type Repository interface {
 	ExchangeGrant(ctx context.Context, exchange GrantExchange) error
 	RevokeRefreshFamily(ctx context.Context, familyID uuid.UUID) error
 	RevokeRefreshTokensByUser(ctx context.Context, userID uuid.UUID) error
+	RevokeForLogout(ctx context.Context, userID uuid.UUID, sessionHash string) error
 	GetConsent(ctx context.Context, userID uuid.UUID, clientID string) (UserConsent, error)
 	SaveConsent(ctx context.Context, c UserConsent) error
 }

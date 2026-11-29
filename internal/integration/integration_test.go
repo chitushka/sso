@@ -32,6 +32,7 @@ import (
 	"github.com/chitushka/sso/internal/app"
 	"github.com/chitushka/sso/internal/audit"
 	"github.com/chitushka/sso/internal/auth"
+	"github.com/chitushka/sso/internal/bootstrap"
 	"github.com/chitushka/sso/internal/broker"
 	"github.com/chitushka/sso/internal/config"
 	"github.com/chitushka/sso/internal/dbmigrate"
@@ -438,7 +439,7 @@ func pendingActivationEndToEnd(t *testing.T) {
 		t.Fatalf("письмо не содержит verification-токен: %q", mail.body)
 	}
 	firstToken := strings.TrimSpace(mail.body[pos+len(marker):])
-	accountSvc := account.NewService(userRepo, account.NewPostgresTokenRepository(pool), account.NewPostgresRecoveryCodeRepository(pool), hasher, secrets.NewAESGCM("integration-test-enc-key-32chars-ok!"), mail, auditRepo, "https://sso.example.org")
+	accountSvc := account.NewService(userRepo, account.NewPostgresTokenRepository(pool), account.NewPostgresRecoveryCodeRepository(pool), hasher, secrets.NewAESGCM("integration-test-enc-key-32chars-ok!"), mail, auditRepo, "https://sso.example.org", middleware.NewPostgresTokenBucketLimiter(pool, account.MFASettingsRate, account.MFASettingsBurst))
 	if err := accountSvc.RequestEmailVerification(ctx, created.ID); !errors.Is(err, account.ErrVerificationRateLimited) {
 		t.Fatalf("повторное письмо не ограничено: %v", err)
 	}
@@ -766,20 +767,29 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("discovery failed: %d %v", resp.StatusCode, disco)
 	}
 
-	// 2. При конкурентном bootstrap успешно завершается ровно одна транзакция.
-	bootstrapBody, _ := json.Marshal(map[string]string{"username": "admin", "email": "admin@example.org", "password": "SuperSecret123!"})
+	// Публичный bootstrap отсутствует даже до создания первого пользователя.
+	if resp := doJSON(t, http.MethodPost, "/api/v1/bootstrap", "", map[string]string{"username": "attacker", "email": "attacker@example.org", "password": "UnauthorizedPassword123!"}, nil); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("публичный bootstrap доступен: %d", resp.StatusCode)
+	}
+	bootstrapPool, err := pgxpool.New(context.Background(), testDatabaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bootstrapPool.Close()
+	bootstrapSvc := bootstrap.NewService(bootstrap.NewPostgresRepository(bootstrapPool), auth.NewArgon2idHasher(), audit.NewPostgresRepository(bootstrapPool))
+	// Конкурентный административный порт создаёт ровно одного администратора.
 	statuses := make(chan int, 2)
 	for range 2 {
 		go func() {
-			req, _ := http.NewRequest(http.MethodPost, server.URL+"/api/v1/bootstrap", bytes.NewReader(bootstrapBody))
-			req.Header.Set("Content-Type", "application/json")
-			resp, err := client.Do(req)
-			if err != nil {
+			_, err := bootstrapSvc.CreateAdmin(context.Background(), bootstrap.CreateAdminInput{Username: "admin", Email: "admin@example.org", Password: "SuperSecret123!"}, "", "CLI test")
+			switch {
+			case err == nil:
+				statuses <- http.StatusCreated
+			case errors.Is(err, bootstrap.ErrAlreadyInitialized):
+				statuses <- http.StatusConflict
+			default:
 				statuses <- 0
-				return
 			}
-			resp.Body.Close()
-			statuses <- resp.StatusCode
 		}()
 	}
 	counts := map[int]int{<-statuses: 1}
@@ -991,6 +1001,29 @@ func TestEndToEnd(t *testing.T) {
 	status, tok := tokenReq(url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {"https://client.example/cb"}, "client_id": {"test-app"}, "client_secret": {created.ClientSecret}})
 	if status != 200 || tok["access_token"] == "" || tok["refresh_token"] == "" || tok["id_token"] == "" {
 		t.Fatalf("token exchange: %d %v", status, tok)
+	}
+	var profile map[string]any
+	if resp := doJSON(t, http.MethodGet, "/oauth2/userinfo", tok["access_token"].(string), nil, &profile); resp.StatusCode != http.StatusOK || profile["sub"] != admin.User.ID || profile["preferred_username"] != "admin" {
+		t.Fatalf("UserInfo после HTTP-обмена кода: %d %v", resp.StatusCode, profile)
+	}
+	if _, exists := profile["email"]; exists {
+		t.Fatal("UserInfo раскрыл email без scope")
+	}
+	if resp := doJSON(t, http.MethodGet, "/oauth2/userinfo", admin.credential(), nil, nil); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatal("UserInfo принял cookie вместо OAuth-токена")
+	}
+	var events []audit.Event
+	if resp := doJSON(t, http.MethodGet, "/api/v1/audit", admin.credential(), nil, &events); resp.StatusCode != http.StatusOK || len(events) == 0 {
+		t.Fatalf("журнал новой установки недоступен: %d", resp.StatusCode)
+	}
+	foundMandatory := false
+	for _, event := range events {
+		if strings.HasPrefix(event.Action, "security.") {
+			foundMandatory = true
+		}
+	}
+	if !foundMandatory {
+		t.Fatal("не прочитаны обязательные события SQL-триггеров")
 	}
 	firstRefresh, _ := tok["refresh_token"].(string)
 	status, tok2 := tokenReq(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {firstRefresh}, "client_id": {"test-app"}, "client_secret": {created.ClientSecret}})
@@ -1245,7 +1278,8 @@ func TestConcurrentBlockWithSessionAndRefreshIssuance(t *testing.T) {
 	sessionRepo := auth.NewPostgresSessionRepository(pool)
 	oauthRepo := oauth.NewPostgresRepository(pool, auth.NewArgon2idHasher())
 	clientID := "block-race-" + userID.String()
-	if _, err := pool.Exec(context.Background(), `INSERT INTO oauth_clients(client_id,name,type,redirect_uris) VALUES($1,'Конкурентный отзыв','public',ARRAY['https://client.example/cb'])`, clientID); err != nil {
+	var clientInstanceID uuid.UUID
+	if err := pool.QueryRow(context.Background(), `INSERT INTO oauth_clients(client_id,name,type,redirect_uris) VALUES($1,'Конкурентный отзыв','public',ARRAY['https://client.example/cb']) RETURNING id`, clientID).Scan(&clientInstanceID); err != nil {
 		t.Fatal(err)
 	}
 	_, sessionHash, err := auth.NewSessionToken()
@@ -1257,7 +1291,7 @@ func TestConcurrentBlockWithSessionAndRefreshIssuance(t *testing.T) {
 	}
 	var codes []oauth.AuthorizationCode
 	for i := range 20 {
-		code, err := oauthRepo.CreateCode(context.Background(), oauth.AuthorizationCode{UserID: userID, ClientID: clientID, SessionHash: sessionHash, CodeHash: auth.HashSessionToken(fmt.Sprintf("code-%s-%d", userID, i)), RedirectURI: "https://client.example/cb"})
+		code, err := oauthRepo.CreateCode(context.Background(), oauth.AuthorizationCode{ClientInstanceID: clientInstanceID, UserID: userID, ClientID: clientID, SessionHash: sessionHash, CodeHash: auth.HashSessionToken(fmt.Sprintf("code-%s-%d", userID, i)), RedirectURI: "https://client.example/cb"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1282,7 +1316,7 @@ func TestConcurrentBlockWithSessionAndRefreshIssuance(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			err := oauthRepo.ExchangeGrant(context.Background(), oauth.GrantExchange{GrantType: "authorization_code", SourceHash: codes[i].CodeHash, RefreshToken: oauth.RefreshToken{TokenHash: auth.HashSessionToken(fmt.Sprintf("refresh-%s-%d", userID, i)), FamilyID: uuid.New(), UserID: userID, ClientID: clientID, AuthVersion: codes[i].AuthVersion, ExpiresAt: time.Now().Add(time.Hour)}})
+			err := oauthRepo.ExchangeGrant(context.Background(), oauth.GrantExchange{ClientInstanceID: clientInstanceID, GrantType: "authorization_code", SourceHash: codes[i].CodeHash, RefreshToken: oauth.RefreshToken{TokenHash: auth.HashSessionToken(fmt.Sprintf("refresh-%s-%d", userID, i)), FamilyID: uuid.New(), UserID: userID, ClientID: clientID, AuthVersion: codes[i].AuthVersion, ExpiresAt: time.Now().Add(time.Hour)}})
 			results <- operationResult{kind: "refresh", err: err}
 		}(i)
 	}
@@ -1359,6 +1393,17 @@ func TestMigrationUpDownRoundTrip(t *testing.T) {
 		t.Fatalf("schema after up: %v", err)
 	}
 	assertFreshInstallation(t, pool, testURL.String())
+	restoreAudit := rejectSecurityAudit(t, pool, "security.user_roles.insert")
+	bootstrapSvc := bootstrap.NewService(bootstrap.NewPostgresRepository(pool), auth.NewArgon2idHasher(), audit.NewPostgresRepository(pool))
+	_, bootstrapErr := bootstrapSvc.CreateAdmin(ctx, bootstrap.CreateAdminInput{Username: "rollback-admin", Email: "rollback@example.org", Password: "RollbackPassword123!"}, "", "CLI test")
+	restoreAudit()
+	if bootstrapErr == nil {
+		t.Fatal("bootstrap пережил отказ обязательного аудита")
+	}
+	var bootstrapRows int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM users)+(SELECT count(*) FROM user_roles)`).Scan(&bootstrapRows); err != nil || bootstrapRows != 0 {
+		t.Fatal("bootstrap оставил частичную установку")
+	}
 	pool.Close()
 
 	if err := dbmigrate.Down(testURL.String()); err != nil {

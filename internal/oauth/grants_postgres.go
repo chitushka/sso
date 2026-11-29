@@ -40,11 +40,15 @@ func (r *PostgresRepository) CreateCode(ctx context.Context, c AuthorizationCode
 		return c, err
 	}
 	var valid bool
-	err = tx.QueryRow(ctx, `SELECT enabled AND $2=ANY(redirect_uris) FROM oauth_clients WHERE client_id=$1 FOR SHARE`, c.ClientID, c.RedirectURI).Scan(&valid)
+	var allowedScopes []string
+	err = tx.QueryRow(ctx, `SELECT enabled AND $2=ANY(redirect_uris) AND id=$3,allowed_scopes FROM oauth_clients WHERE client_id=$1 FOR SHARE`, c.ClientID, c.RedirectURI, c.ClientInstanceID).Scan(&valid, &allowedScopes)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !valid) {
 		return c, ErrInvalidClient
 	}
 	if err != nil {
+		return c, err
+	}
+	if err := validateScope(c.Scope, allowedScopes); err != nil {
 		return c, err
 	}
 	var sessionID uuid.UUID
@@ -80,11 +84,15 @@ func (r *PostgresRepository) ExchangeGrant(ctx context.Context, exchange GrantEx
 	if err != nil {
 		return err
 	}
-	err = tx.QueryRow(ctx, `SELECT enabled AND client_secret_hash IS NOT DISTINCT FROM $2::text FROM oauth_clients WHERE client_id=$1 FOR SHARE`, t.ClientID, exchange.ClientSecretHash).Scan(&valid)
+	var allowedScopes []string
+	err = tx.QueryRow(ctx, `SELECT enabled AND client_secret_hash IS NOT DISTINCT FROM $2::text AND id=$3,allowed_scopes FROM oauth_clients WHERE client_id=$1 FOR SHARE`, t.ClientID, exchange.ClientSecretHash, exchange.ClientInstanceID).Scan(&valid, &allowedScopes)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !valid) {
 		return ErrInvalidClient
 	}
 	if err != nil {
+		return err
+	}
+	if err := validateScope(t.Scope, allowedScopes); err != nil {
 		return err
 	}
 	switch exchange.GrantType {

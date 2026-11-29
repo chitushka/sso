@@ -138,20 +138,27 @@ func (s *Service) StartRotation(ctx context.Context, logger *slog.Logger) {
 func (s *Service) adminAudience() string { return s.issuer + "/api/v1" }
 
 func (s *Service) Issue(ctx context.Context, u users.User) (string, time.Time, error) {
-	return s.issueAccessToken(ctx, u, s.adminAudience(), "", "", auth.TokenTypeAdminAccess, s.accessTTL, "at+jwt")
+	return s.issueAccessToken(ctx, u, s.adminAudience(), "", "", auth.TokenTypeAdminAccess, s.accessTTL, "at+jwt", uuid.Nil)
 }
 
-func (s *Service) IssueOAuthAccessToken(ctx context.Context, u users.User, clientID, scope string) (string, time.Time, error) {
-	return s.issueAccessToken(ctx, u, clientID, clientID, scope, auth.TokenTypeOAuthAccess, s.accessTTL, "at+jwt")
+func (s *Service) IssueOAuthAccessToken(ctx context.Context, u users.User, clientID, scope string, clientInstanceID uuid.UUID) (string, time.Time, error) {
+	return s.issueAccessToken(ctx, u, clientID, clientID, scope, auth.TokenTypeOAuthAccess, s.accessTTL, "at+jwt", clientInstanceID)
 }
 
 func (s *Service) IssueClientCredentialsToken(ctx context.Context, u users.User, clientID, scope string) (string, time.Time, error) {
-	return s.issueAccessToken(ctx, u, clientID, clientID, scope, auth.TokenTypeClientCredentials, s.accessTTL, "at+jwt")
+	return s.issueAccessToken(ctx, u, clientID, clientID, scope, auth.TokenTypeClientCredentials, s.accessTTL, "at+jwt", u.ID)
 }
 
-func (s *Service) issueAccessToken(ctx context.Context, u users.User, audience, clientID, scope, tokenType string, ttl time.Duration, headerType string) (string, time.Time, error) {
+func (s *Service) issueAccessToken(ctx context.Context, u users.User, audience, clientID, scope, tokenType string, ttl time.Duration, headerType string, clientInstanceID uuid.UUID) (string, time.Time, error) {
 	if audience == "" {
 		return "", time.Time{}, errors.New("token audience is required")
+	}
+	instanceID := ""
+	if tokenType != auth.TokenTypeAdminAccess {
+		if clientInstanceID == uuid.Nil {
+			return "", time.Time{}, errors.New("client instance is required")
+		}
+		instanceID = clientInstanceID.String()
 	}
 	k, err := s.keys.ActiveKey(ctx)
 	if err != nil {
@@ -165,7 +172,7 @@ func (s *Service) issueAccessToken(ctx context.Context, u users.User, audience, 
 	expiresAt := now.Add(ttl)
 	claims := auth.Claims{
 		UserID: u.ID.String(), Username: u.Username, Email: u.Email, Source: u.Source,
-		ClientID: clientID, Scope: scope, TokenType: tokenType,
+		ClientID: clientID, ClientInstanceID: instanceID, Scope: scope, TokenType: tokenType,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer: s.issuer, Subject: u.ID.String(), Audience: jwt.ClaimStrings{audience},
 			ExpiresAt: jwt.NewNumericDate(expiresAt), IssuedAt: jwt.NewNumericDate(now),
@@ -193,6 +200,23 @@ func (s *Service) VerifyAdminAccessToken(ctx context.Context, raw string) (*auth
 
 func (s *Service) VerifyOAuthAccessToken(ctx context.Context, raw, audience string) (*auth.Claims, error) {
 	return s.verifyAccessToken(ctx, raw, audience, "at+jwt", auth.TokenTypeOAuthAccess, auth.TokenTypeClientCredentials)
+}
+
+// Непроверенный client_id используется только для выбора ожидаемой аудитории.
+// Подпись и все claims затем проверяются заново; прав из первого разбора нет.
+func (s *Service) VerifyUserInfoAccessToken(ctx context.Context, raw string) (*auth.Claims, error) {
+	hint := &auth.Claims{}
+	if _, _, err := jwt.NewParser().ParseUnverified(raw, hint); err != nil || hint.ClientID == "" {
+		return nil, errors.New("invalid userinfo token")
+	}
+	claims, err := s.verifyAccessToken(ctx, raw, hint.ClientID, "at+jwt", auth.TokenTypeOAuthAccess)
+	if err != nil {
+		return nil, err
+	}
+	if claims.ClientID != hint.ClientID || len(claims.Audience) != 1 || claims.Audience[0] != claims.ClientID {
+		return nil, errors.New("invalid userinfo audience")
+	}
+	return claims, nil
 }
 
 func (s *Service) verifyAccessToken(ctx context.Context, raw, audience, headerType string, allowedTypes ...string) (*auth.Claims, error) {
@@ -234,6 +258,12 @@ func (s *Service) verifyAccessToken(ctx context.Context, raw, audience, headerTy
 	}
 	if !allowed {
 		return nil, errors.New("invalid token type")
+	}
+	if claims.TokenType != auth.TokenTypeAdminAccess {
+		id, err := uuid.Parse(claims.ClientInstanceID)
+		if err != nil || id == uuid.Nil {
+			return nil, errors.New("invalid client instance")
+		}
 	}
 	claims.UserID = claims.Subject
 	return claims, nil

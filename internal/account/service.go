@@ -21,6 +21,8 @@ var (
 	ErrInvalidCode             = errors.New("invalid code")
 	ErrMFAState                = errors.New("mfa is not in the required state")
 	ErrVerificationRateLimited = errors.New("verification email was sent recently")
+	ErrMFARateLimited          = errors.New("mfa settings rate limit exceeded")
+	ErrMFALimiterUnavailable   = errors.New("mfa settings limiter unavailable")
 )
 
 const (
@@ -46,10 +48,28 @@ type Service struct {
 	audit      audit.Repository
 	tokenCache TokenCacheInvalidator
 	issuer     string
+	mfaLimiter auth.LoginLimiter
 }
 
-func NewService(users users.Repository, tokens CredentialRepository, recovery RecoveryCodeRepository, passwords auth.PasswordHasher, encryptor secrets.Encryptor, mail mailer.Mailer, aud audit.Repository, issuer string) *Service {
-	return &Service{users: users, tokens: tokens, recovery: recovery, passwords: passwords, encryptor: encryptor, mail: mail, audit: aud, issuer: issuer}
+func NewService(users users.Repository, tokens CredentialRepository, recovery RecoveryCodeRepository, passwords auth.PasswordHasher, encryptor secrets.Encryptor, mail mailer.Mailer, aud audit.Repository, issuer string, mfaLimiter auth.LoginLimiter) *Service {
+	return &Service{users: users, tokens: tokens, recovery: recovery, passwords: passwords, encryptor: encryptor, mail: mail, audit: aud, issuer: issuer, mfaLimiter: mfaLimiter}
+}
+
+const MFASettingsRate = 5
+const MFASettingsBurst = 5
+
+func (s *Service) limitMFASettings(ctx context.Context, userID uuid.UUID) error {
+	if s.mfaLimiter == nil {
+		return ErrMFALimiterUnavailable
+	}
+	allowed, err := s.mfaLimiter.Allow(ctx, "mfa-settings:"+userID.String())
+	if err != nil {
+		return ErrMFALimiterUnavailable
+	}
+	if !allowed {
+		return ErrMFARateLimited
+	}
+	return nil
 }
 
 // WithTokenCache wires the access-state cache so a password reset busts it at once.
@@ -69,7 +89,7 @@ func (s *Service) ForgotPassword(ctx context.Context, login, ip, ua string) {
 	if err != nil {
 		return
 	}
-	if err := s.tokens.Create(ctx, u.ID, PurposePasswordReset, hash, time.Now().Add(resetTTL)); err != nil {
+	if err := s.tokens.CreatePasswordReset(ctx, CredentialOwner{UserID: u.ID, Email: u.Email, AuthVersion: u.AuthVersion}, hash, time.Now().Add(resetTTL)); err != nil {
 		return
 	}
 	link := fmt.Sprintf("%s/reset-password?token=%s", s.issuer, raw)
@@ -144,7 +164,7 @@ func (s *Service) RequestEmailVerification(ctx context.Context, userID uuid.UUID
 		return err
 	}
 	now := time.Now()
-	if err := s.tokens.RotateEmailVerification(ctx, u.ID, hash, now.Add(verifyTTL), now.Add(-verifyCooldown)); err != nil {
+	if err := s.tokens.RotateEmailVerification(ctx, CredentialOwner{UserID: u.ID, Email: u.Email, AuthVersion: u.AuthVersion}, hash, now.Add(verifyTTL), now.Add(-verifyCooldown)); err != nil {
 		return err
 	}
 	link := fmt.Sprintf("%s/verify-email?token=%s", s.issuer, raw)
@@ -182,6 +202,9 @@ type EnrollResult struct {
 }
 
 func (s *Service) MFAEnroll(ctx context.Context, userID uuid.UUID) (EnrollResult, error) {
+	if err := s.limitMFASettings(ctx, userID); err != nil {
+		return EnrollResult{}, err
+	}
 	u, err := s.users.FindByID(ctx, userID)
 	if err != nil {
 		return EnrollResult{}, err
@@ -204,6 +227,9 @@ func (s *Service) MFAEnroll(ctx context.Context, userID uuid.UUID) (EnrollResult
 }
 
 func (s *Service) MFAActivate(ctx context.Context, userID uuid.UUID, code string) ([]string, error) {
+	if err := s.limitMFASettings(ctx, userID); err != nil {
+		return nil, err
+	}
 	u, err := s.users.FindByID(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -236,6 +262,9 @@ func (s *Service) MFAActivate(ctx context.Context, userID uuid.UUID, code string
 }
 
 func (s *Service) MFADisable(ctx context.Context, userID uuid.UUID, code string) error {
+	if err := s.limitMFASettings(ctx, userID); err != nil {
+		return err
+	}
 	u, err := s.users.FindByID(ctx, userID)
 	if err != nil {
 		return err

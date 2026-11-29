@@ -16,11 +16,25 @@ import (
 )
 
 type fakeRepo struct {
-	clients  map[string]Client
-	codes    map[string]AuthorizationCode
-	refresh  map[string]RefreshToken
-	consents map[string]UserConsent
-	requests map[string]AuthorizationRequest
+	sessions  *fakeSessions
+	logoutErr error
+	clients   map[string]Client
+	codes     map[string]AuthorizationCode
+	refresh   map[string]RefreshToken
+	consents  map[string]UserConsent
+	requests  map[string]AuthorizationRequest
+}
+
+func (r *fakeRepo) RevokeForLogout(ctx context.Context, userID uuid.UUID, sessionHash string) error {
+	if r.logoutErr != nil {
+		return r.logoutErr
+	}
+	if r.sessions.s.UserID == userID && r.sessions.s.TokenHash == sessionHash {
+		if err := r.sessions.RevokeByTokenHash(ctx, sessionHash); err != nil {
+			return err
+		}
+	}
+	return r.RevokeRefreshTokensByUser(ctx, userID)
 }
 
 func newFakeRepo() *fakeRepo {
@@ -240,7 +254,7 @@ type fakeTokens struct{}
 func (fakeTokens) Issue(_ context.Context, _ users.User) (string, time.Time, error) {
 	return "jwt", time.Now().Add(15 * time.Minute), nil
 }
-func (fakeTokens) IssueOAuthAccessToken(_ context.Context, _ users.User, _, _ string) (string, time.Time, error) {
+func (fakeTokens) IssueOAuthAccessToken(_ context.Context, _ users.User, _, _ string, _ uuid.UUID) (string, time.Time, error) {
 	return "access-token", time.Now().Add(15 * time.Minute), nil
 }
 func (fakeTokens) IssueClientCredentialsToken(_ context.Context, _ users.User, _, _ string) (string, time.Time, error) {
@@ -277,6 +291,7 @@ func setup(t *testing.T, client Client) (*Service, *fakeRepo, users.User, string
 		t.Fatal(err)
 	}
 	sessions := &fakeSessions{s: auth.Session{ID: uuid.New(), UserID: u.ID, TokenHash: sessionHash, ExpiresAt: time.Now().Add(time.Hour)}}
+	repo.sessions = sessions
 	svc := NewService(repo, &fakeUsers{u: u}, sessions, fakeTokens{}, fakeAudit{}, fakeHasher{})
 	return svc, repo, u, rawSession
 }
@@ -601,7 +616,7 @@ func TestIntrospectionRevokesOAuthAccessTokenAtCredentialCutoff(t *testing.T) {
 	svc, _, u, _ := setup(t, confidentialClient())
 	issuedAt := time.Now().Add(-time.Minute)
 	claims := &auth.Claims{
-		UserID: u.ID.String(), ClientID: "web-app", TokenType: auth.TokenTypeOAuthAccess,
+		UserID: u.ID.String(), ClientID: "web-app", ClientInstanceID: svc.repo.(*fakeRepo).clients["web-app"].ID.String(), TokenType: auth.TokenTypeOAuthAccess,
 		RegisteredClaims: jwt.RegisteredClaims{IssuedAt: jwt.NewNumericDate(issuedAt), ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute))},
 	}
 	svc.WithTokenVerifier(fakeTokenVerifier{claims: claims})

@@ -37,7 +37,7 @@ func (c *accountCache) Invalidate(userID uuid.UUID) { c.invalidated = userID }
 
 func TestResetPasswordMapsMissingToken(t *testing.T) {
 	repo := &accountCredentials{resetErr: storage.ErrNotFound}
-	svc := NewService(nil, repo, nil, accountHasher{}, nil, nil, accountAudit{}, "https://sso.example.org")
+	svc := NewService(nil, repo, nil, accountHasher{}, nil, nil, accountAudit{}, "https://sso.example.org", nil)
 	if err := svc.ResetPassword(context.Background(), "expired", "NewPassword123!", "", ""); !errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("ожидалась ErrInvalidToken, получено: %v", err)
 	}
@@ -47,7 +47,7 @@ func TestResetPasswordInvalidatesAccessCache(t *testing.T) {
 	userID := uuid.New()
 	repo := &accountCredentials{userID: userID}
 	cache := &accountCache{}
-	svc := NewService(nil, repo, nil, accountHasher{}, nil, nil, accountAudit{}, "https://sso.example.org").WithTokenCache(cache)
+	svc := NewService(nil, repo, nil, accountHasher{}, nil, nil, accountAudit{}, "https://sso.example.org", nil).WithTokenCache(cache)
 	if err := svc.ResetPassword(context.Background(), "valid", "NewPassword123!", "", ""); err != nil {
 		t.Fatal(err)
 	}

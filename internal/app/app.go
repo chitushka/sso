@@ -9,7 +9,6 @@ import (
 	"github.com/chitushka/sso/internal/account"
 	"github.com/chitushka/sso/internal/audit"
 	"github.com/chitushka/sso/internal/auth"
-	"github.com/chitushka/sso/internal/bootstrap"
 	"github.com/chitushka/sso/internal/broker"
 	"github.com/chitushka/sso/internal/config"
 	"github.com/chitushka/sso/internal/dbmigrate"
@@ -75,19 +74,19 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 	ldapRepo := ldap.NewPostgresRepository(pool, encryptor)
 	ldapClient := ldap.NewClient().WithTLSRequired(cfg.IsProduction())
 	ldapSvc := ldap.NewService(ldapRepo, ldapClient, auditRepo).WithTLSRequired(cfg.IsProduction())
-	ldapAuth := ldap.NewAuthenticator(ldapRepo, ldapClient, userRepo, auditRepo).WithGroupSync(rbacRepo)
+	ldapAuth := ldap.NewAuthenticator(ldapRepo, ldapClient, userRepo, auditRepo, rbacRepo)
 	loginAttempts := auth.NewPostgresLoginAttemptRepository(pool)
 	mail := mailer.New(mailer.Config{Host: cfg.SMTP.Host, Port: cfg.SMTP.Port, Username: cfg.SMTP.Username, Password: cfg.SMTP.Password, From: cfg.SMTP.From, StartTLS: cfg.SMTP.StartTLS}, logger)
 	tokenRepo := account.NewPostgresTokenRepository(pool)
 	recoveryRepo := account.NewPostgresRecoveryCodeRepository(pool)
-	accountSvc := account.NewService(userRepo, tokenRepo, recoveryRepo, passwords, encryptor, mail, auditRepo, cfg.OIDC.Issuer)
+	accountSvc := account.NewService(userRepo, tokenRepo, recoveryRepo, passwords, encryptor, mail, auditRepo, cfg.OIDC.Issuer,
+		middleware.NewPostgresTokenBucketLimiter(pool, account.MFASettingsRate, account.MFASettingsBurst))
 	authSvc := auth.NewService(userRepo, sessionRepo, auditRepo, passwords, tokens, cfg.Token.SessionTTL).
 		WithLDAP(ldapAuth).WithLockout(loginAttempts).WithMFA(accountSvc, sessionRepo).
 		WithLoginLimiters(
 			middleware.NewPostgresTokenBucketLimiter(pool, auth.PasswordLoginRate, auth.PasswordLoginBurst),
 			middleware.NewPostgresTokenBucketLimiter(pool, auth.MFALoginRate, auth.MFALoginBurst))
 	userSvc := users.NewService(userRepo, userRepo, passwords, auditRepo).WithTokenCache(accessCache).WithEmailActivation(mail, cfg.OIDC.Issuer)
-	bootstrapSvc := bootstrap.NewService(bootstrap.NewPostgresRepository(pool), passwords, auditRepo)
 	oauthRepo := oauth.NewPostgresRepository(pool, passwords)
 	oauthSvc := oauth.NewService(oauthRepo, userRepo, sessionRepo, tokens, auditRepo, passwords).WithTokenVerifier(tokens).WithRefreshTTL(cfg.Token.RefreshTTL)
 	accountSvc.WithTokenCache(accessCache)
@@ -113,8 +112,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 		"/api/v1/auth/email/resend",
 		"/oauth2/token",
 		"/oauth2/revoke",
-		"/oauth2/introspect",
-		"/api/v1/bootstrap"))
+		"/oauth2/introspect"))
 	health.RegisterRoutes(r, pool, version)
 	require := func(resource, action string) func(http.Handler) http.Handler {
 		return rbac.RequirePermission(rbacRepo, resource, action)
@@ -123,7 +121,6 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 	// состояния доступа, поэтому блокировка и выход применяются согласованно.
 	bearer := auth.ProtectedAuth(tokens, sessionRepo, userRepo, accessCache)
 	r.With(bearer, require("metrics", "read")).Get("/metrics", metrics.Expose)
-	bootstrap.RegisterRoutes(r, bootstrapSvc)
 	auth.RegisterRoutes(r, authSvc, userRepo, sessionRepo, bearer, accessCache)
 	users.RegisterRoutes(r, userSvc, bearer, require)
 	ldap.RegisterRoutes(r, ldapSvc, bearer, require)
@@ -136,7 +133,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 	broker.RegisterRoutes(r, brokerSvc, bearer, require)
 	startCleanup(ctx, pool, logger)
 	registerSPA(r, logger)
-	oidc.RegisterRoutes(r, oidcSvc, userRepo, bearer)
+	oidc.RegisterRoutes(r, oidcSvc, userRepo, oauthRepo)
 	return &App{pool: pool, router: r}, nil
 }
 func (a *App) Router() http.Handler { return a.router }

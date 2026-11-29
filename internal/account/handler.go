@@ -113,6 +113,9 @@ func RegisterRoutes(r chi.Router, svc *Service, authSvc *auth.Service, bearerAut
 			}
 			out, err := svc.MFAEnroll(req.Context(), userID)
 			if err != nil {
+				if mfaLimitError(w, err) {
+					return
+				}
 				if errors.Is(err, ErrMFAState) {
 					httpx.Error(w, 409, "mfa already enabled")
 					return
@@ -137,6 +140,9 @@ func RegisterRoutes(r chi.Router, svc *Service, authSvc *auth.Service, bearerAut
 			}
 			codes, err := svc.MFAActivate(req.Context(), userID, body.Code)
 			if err != nil {
+				if mfaLimitError(w, err) {
+					return
+				}
 				if errors.Is(err, ErrInvalidCode) {
 					httpx.Error(w, 400, "invalid code")
 					return
@@ -163,6 +169,9 @@ func RegisterRoutes(r chi.Router, svc *Service, authSvc *auth.Service, bearerAut
 				return
 			}
 			if err := svc.MFADisable(req.Context(), userID, body.Code); err != nil {
+				if mfaLimitError(w, err) {
+					return
+				}
 				if errors.Is(err, ErrInvalidCode) {
 					httpx.Error(w, 400, "invalid code")
 					return
@@ -205,6 +214,20 @@ func RegisterRoutes(r chi.Router, svc *Service, authSvc *auth.Service, bearerAut
 			httpx.JSON(w, 200, auth.BrowserLoginResult(res))
 		})
 	})
+}
+
+func mfaLimitError(w http.ResponseWriter, err error) bool {
+	if errors.Is(err, ErrMFARateLimited) {
+		w.Header().Set("Retry-After", "60")
+		httpx.Error(w, http.StatusTooManyRequests, "too many mfa settings attempts")
+		return true
+	}
+	if errors.Is(err, ErrMFALimiterUnavailable) {
+		w.Header().Set("Retry-After", "60")
+		httpx.Error(w, http.StatusServiceUnavailable, "mfa settings temporarily unavailable")
+		return true
+	}
+	return false
 }
 
 func currentUser(w http.ResponseWriter, req *http.Request) (uuid.UUID, bool) {

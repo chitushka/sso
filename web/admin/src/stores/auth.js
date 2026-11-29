@@ -13,7 +13,7 @@ export const useAuthStore = defineStore('auth', {
 		async restore() {
 			if (this.restored) return
 			try {
-				const { data } = await api.get('/api/v1/auth/me')
+				const { data } = await api.get('/api/v1/auth/me', { skipAuthRedirect: true })
 				this.user = data
 			} catch {
 				this.user = null
@@ -22,11 +22,8 @@ export const useAuthStore = defineStore('auth', {
 			}
 		},
     async logout() {
-      try {
-        await api.post('/api/v1/auth/logout')
-      } finally {
+      await api.post('/api/v1/auth/logout')
 			this.user = null
-      }
     }
   }
 })

@@ -73,6 +73,7 @@ type LoginResult struct {
 var ErrInvalidCredentials = errors.New("invalid credentials")
 var ErrUserBlocked = errors.New("user is not active")
 var ErrInvalidMFACode = errors.New("invalid mfa code")
+var ErrExternalAuthenticationUnavailable = errors.New("external authentication unavailable")
 
 func (s *Service) Login(ctx context.Context, in LoginInput) (LoginResult, error) {
 	in.Username = users.NormalizeUsername(in.Username)
@@ -109,6 +110,9 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (LoginResult, error)
 				lu.AuthVersion = u.AuthVersion
 			}
 			return s.finishLogin(ctx, lu, in)
+		}
+		if errors.Is(lerr, ErrExternalAuthenticationUnavailable) {
+			return LoginResult{}, lerr
 		}
 	}
 	if err != nil && !errors.Is(err, storage.ErrNotFound) {

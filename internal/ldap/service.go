@@ -2,8 +2,12 @@ package ldap
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"github.com/chitushka/sso/internal/audit"
+	"github.com/chitushka/sso/internal/auth"
+	"github.com/chitushka/sso/internal/storage"
 	"github.com/chitushka/sso/internal/users"
 	"github.com/google/uuid"
 )
@@ -123,28 +127,38 @@ type Authenticator struct {
 	groups GroupSyncer
 }
 
-func NewAuthenticator(repo Repository, client DirectoryClient, users users.Repository, audit audit.Repository) *Authenticator {
-	return &Authenticator{repo: repo, client: client, users: users, audit: audit}
+func NewAuthenticator(repo Repository, client DirectoryClient, users users.Repository, audit audit.Repository, groups GroupSyncer) *Authenticator {
+	return &Authenticator{repo: repo, client: client, users: users, audit: audit, groups: groups}
 }
-func (a *Authenticator) WithGroupSync(g GroupSyncer) *Authenticator { a.groups = g; return a }
 func (a *Authenticator) Authenticate(ctx context.Context, username, password string) (users.User, error) {
 	username = users.NormalizeUsername(username)
 	p, err := a.repo.FirstEnabled(ctx)
 	if err != nil {
-		return users.User{}, err
+		if errors.Is(err, storage.ErrNotFound) {
+			return users.User{}, auth.ErrInvalidCredentials
+		}
+		return users.User{}, fmt.Errorf("%w: LDAP provider lookup", auth.ErrExternalAuthenticationUnavailable)
 	}
 	id, err := a.client.Authenticate(ctx, p, username, password)
 	if err != nil {
 		_ = a.audit.Write(ctx, audit.Event{Action: "ldap_login_failed", TargetType: "user", TargetID: username})
-		return users.User{}, err
+		if errors.Is(err, ErrInvalidCredentials) {
+			return users.User{}, auth.ErrInvalidCredentials
+		}
+		return users.User{}, fmt.Errorf("%w: LDAP directory", auth.ErrExternalAuthenticationUnavailable)
 	}
 	dn := id.DN
 	u, err := a.users.UpsertLDAP(ctx, users.User{Username: id.Username, Email: id.Email, Status: users.StatusActive, Source: users.SourceLDAP, LDAPProviderID: &id.ProviderID, LDAPDN: &dn})
-	if err == nil {
-		if a.groups != nil {
-			_ = a.groups.SyncLDAPGroups(ctx, u.ID, p.ID, id.Groups)
-		}
-		_ = a.audit.Write(ctx, audit.Event{ActorUserID: &u.ID, Action: "ldap_login_success", TargetType: "user", TargetID: u.ID.String()})
+	if err != nil {
+		return users.User{}, fmt.Errorf("%w: LDAP user synchronization", auth.ErrExternalAuthenticationUnavailable)
 	}
-	return u, err
+	if a.groups == nil {
+		return users.User{}, fmt.Errorf("%w: LDAP group synchronization is required", auth.ErrExternalAuthenticationUnavailable)
+	}
+	if err := a.groups.SyncLDAPGroups(ctx, u.ID, p.ID, id.Groups); err != nil {
+		_ = a.audit.Write(ctx, audit.Event{ActorUserID: &u.ID, Action: "ldap_group_sync_failed", TargetType: "ldap_provider", TargetID: p.ID.String()})
+		return users.User{}, fmt.Errorf("%w: LDAP group synchronization", auth.ErrExternalAuthenticationUnavailable)
+	}
+	_ = a.audit.Write(ctx, audit.Event{ActorUserID: &u.ID, Action: "ldap_login_success", TargetType: "user", TargetID: u.ID.String()})
+	return u, nil
 }

@@ -7,7 +7,11 @@ CREATE FUNCTION public.advance_auth_version() RETURNS trigger
 DECLARE
     revoke_credentials BOOLEAN;
 BEGIN
+	IF NEW.email IS DISTINCT FROM OLD.email THEN
+		NEW.email_verified := false;
+	END IF;
     revoke_credentials := NEW.password_hash IS DISTINCT FROM OLD.password_hash
+		OR NEW.email IS DISTINCT FROM OLD.email
         OR (NEW.status IS DISTINCT FROM OLD.status AND NEW.status <> 'active')
         OR NEW.tokens_invalid_before IS DISTINCT FROM OLD.tokens_invalid_before
         OR NEW.auth_version IS DISTINCT FROM OLD.auth_version;
@@ -32,6 +36,7 @@ BEGIN
         UPDATE sessions SET revoked_at = clock_timestamp() WHERE user_id = NEW.id AND revoked_at IS NULL;
         UPDATE refresh_tokens SET revoked_at = clock_timestamp() WHERE user_id = NEW.id AND revoked_at IS NULL;
         UPDATE oauth_authorization_codes SET used_at = clock_timestamp() WHERE user_id = NEW.id AND used_at IS NULL;
+		UPDATE one_time_tokens SET used_at = clock_timestamp() WHERE user_id = NEW.id AND used_at IS NULL;
     END IF;
     RETURN NEW;
 END;
@@ -259,6 +264,8 @@ CREATE TABLE public.one_time_tokens (
     user_id uuid NOT NULL,
     purpose text NOT NULL,
     token_hash text NOT NULL,
+	email text NOT NULL,
+	auth_version bigint NOT NULL CHECK (auth_version >= 0),
     expires_at timestamp with time zone NOT NULL,
     used_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -631,6 +638,9 @@ ALTER TABLE ONLY public.one_time_tokens
 ALTER TABLE ONLY public.refresh_tokens
     ADD CONSTRAINT refresh_tokens_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
+ALTER TABLE ONLY public.refresh_tokens
+	ADD CONSTRAINT refresh_tokens_client_id_fkey FOREIGN KEY (client_id) REFERENCES public.oauth_clients(client_id) ON DELETE CASCADE;
+
 ALTER TABLE ONLY public.role_permissions
     ADD CONSTRAINT role_permissions_permission_id_fkey FOREIGN KEY (permission_id) REFERENCES public.permissions(id) ON DELETE CASCADE;
 
@@ -642,6 +652,9 @@ ALTER TABLE ONLY public.sessions
 
 ALTER TABLE ONLY public.user_consents
     ADD CONSTRAINT user_consents_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.user_consents
+	ADD CONSTRAINT user_consents_client_id_fkey FOREIGN KEY (client_id) REFERENCES public.oauth_clients(client_id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.user_groups
     ADD CONSTRAINT user_groups_group_id_fkey FOREIGN KEY (group_id) REFERENCES public.groups(id) ON DELETE CASCADE;

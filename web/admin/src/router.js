@@ -36,6 +36,7 @@ const router = createRouter({
 })
 
 router.beforeEach(async (to) => {
+	if (to.meta.public) return
 	const auth = useAuthStore()
 	await auth.restore()
   if (!to.meta.public && !auth.isAuthenticated) {

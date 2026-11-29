@@ -3,7 +3,7 @@ WORKDIR /ui
 ARG VERSION=dev
 ENV VITE_APP_VERSION=${VERSION}
 COPY web/admin/package.json web/admin/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+RUN --mount=type=cache,id=sso-npm,target=/root/.npm npm ci --no-audit --no-fund
 COPY web/admin .
 RUN npm run build
 

@@ -22,11 +22,18 @@ type RecoveryCodeRepository interface {
 	DeleteAll(ctx context.Context, userID uuid.UUID) error
 }
 
+// CredentialOwner связывает ссылку с проверенным состоянием учётной записи.
+type CredentialOwner struct {
+	UserID      uuid.UUID
+	Email       string
+	AuthVersion int64
+}
+
 // CredentialRepository хранит одноразовые токены и атомарно изменяет
 // учётные данные вместе с потреблением токена, отзывом и обязательным аудитом.
 type CredentialRepository interface {
-	Create(ctx context.Context, userID uuid.UUID, purpose, tokenHash string, expiresAt time.Time) error
-	RotateEmailVerification(ctx context.Context, userID uuid.UUID, tokenHash string, expiresAt, notBefore time.Time) error
+	CreatePasswordReset(ctx context.Context, owner CredentialOwner, tokenHash string, expiresAt time.Time) error
+	RotateEmailVerification(ctx context.Context, owner CredentialOwner, tokenHash string, expiresAt, notBefore time.Time) error
 	ResetPassword(ctx context.Context, tokenHash, passwordHash string) (uuid.UUID, error)
 	ChangePassword(ctx context.Context, userID uuid.UUID, currentHash, newHash string) error
 	VerifyEmail(ctx context.Context, tokenHash string) (uuid.UUID, error)
