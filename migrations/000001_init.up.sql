@@ -172,7 +172,6 @@ CREATE TABLE public.ldap_providers (
     user_filter text DEFAULT '(&(objectClass=user)(sAMAccountName={username}))'::text NOT NULL,
     username_attribute text DEFAULT 'sAMAccountName'::text NOT NULL,
     email_attribute text DEFAULT 'mail'::text NOT NULL,
-    display_name_attribute text DEFAULT 'displayName'::text NOT NULL,
     enabled boolean DEFAULT true NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -501,8 +500,6 @@ ALTER TABLE ONLY public.user_roles
 ALTER TABLE ONLY public.users
     ADD CONSTRAINT users_pkey PRIMARY KEY (id);
 
-ALTER TABLE ONLY public.users
-    ADD CONSTRAINT users_username_key UNIQUE (username);
 
 CREATE UNIQUE INDEX ldap_one_enabled ON public.ldap_providers ((true)) WHERE enabled;
 

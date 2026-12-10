@@ -65,8 +65,8 @@ func (s *Service) limitMFASettings(ctx context.Context, userID uuid.UUID) error 
 	return nil
 }
 
-// ForgotPassword always succeeds from the caller's point of view so usernames
-// and emails cannot be enumerated.
+// ForgotPassword всегда возвращает вызывающему успех, чтобы не раскрывать
+// наличие имени пользователя или email.
 func (s *Service) ForgotPassword(ctx context.Context, login, ip, ua string) {
 	u, err := s.users.FindByUsername(ctx, login)
 	if err != nil {
@@ -83,8 +83,8 @@ func (s *Service) ForgotPassword(ctx context.Context, login, ip, ua string) {
 		return
 	}
 	link := fmt.Sprintf("%s/reset-password?token=%s", s.issuer, raw)
-	body := fmt.Sprintf("Hello %s,\n\nA password reset was requested for your account.\nOpen the link below within 1 hour to set a new password:\n\n%s\n\nIf you did not request this, ignore this message.", u.Username, link)
-	_ = s.mail.Send(ctx, u.Email, "Password reset", body)
+	body := fmt.Sprintf("Здравствуйте, %s!\n\nДля вашей учётной записи запрошен сброс пароля.\nЧтобы задать новый пароль, перейдите по ссылке в течение 1 часа:\n\n%s\n\nЕсли вы не запрашивали сброс пароля, проигнорируйте это письмо.", u.Username, link)
+	_ = s.mail.Send(ctx, u.Email, "Сброс пароля", body)
 	audit.Telemetry(ctx, s.audit, audit.Event{ActorUserID: &u.ID, Action: "password_reset_requested", TargetType: "user", TargetID: u.ID.String(), IP: ip, UserAgent: ua})
 }
 
@@ -107,8 +107,8 @@ func (s *Service) ResetPassword(ctx context.Context, rawToken, newPassword, ip, 
 	return nil
 }
 
-// ChangePassword requires the current password and revokes every existing
-// credential after the new password is stored.
+// ChangePassword требует текущий пароль и отзывает все действующие
+// учётные данные при сохранении нового пароля.
 func (s *Service) ChangePassword(ctx context.Context, userID uuid.UUID, oldPassword, newPassword string) error {
 	if err := users.ValidatePassword(newPassword); err != nil {
 		return err
@@ -152,8 +152,8 @@ func (s *Service) RequestEmailVerification(ctx context.Context, userID uuid.UUID
 		return err
 	}
 	link := fmt.Sprintf("%s/verify-email?token=%s", s.issuer, raw)
-	body := fmt.Sprintf("Hello %s,\n\nConfirm your email address by opening the link below within 24 hours:\n\n%s", u.Username, link)
-	return s.mail.Send(ctx, u.Email, "Verify your email", body)
+	body := fmt.Sprintf("Здравствуйте, %s!\n\nДля подтверждения адреса электронной почты перейдите по ссылке в течение 24 часов:\n\n%s", u.Username, link)
+	return s.mail.Send(ctx, u.Email, "Подтверждение электронной почты", body)
 }
 
 // ResendEmailVerification не раскрывает наличие учётной записи вызывающему.
@@ -268,8 +268,8 @@ func (s *Service) MFADisable(ctx context.Context, userID uuid.UUID, code string)
 	return nil
 }
 
-// VerifyCode implements auth.MFAVerifier: accepts a current TOTP code or an
-// unused recovery code.
+// VerifyCode реализует auth.MFAVerifier: принимает текущий код TOTP или
+// неиспользованный код восстановления.
 func (s *Service) VerifyCode(ctx context.Context, u users.User, code string) (bool, error) {
 	if u.MFASecret != "" {
 		secret, err := s.encryptor.Decrypt(u.MFASecret)

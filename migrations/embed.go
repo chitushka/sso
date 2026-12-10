@@ -1,5 +1,5 @@
-// Package migrations embeds the SQL migrations into the binary so the server
-// can apply them itself (SSO_MIGRATE_ON_START) without external tooling.
+// Package migrations встраивает SQL-миграции в бинарник, чтобы сервер мог
+// применять их самостоятельно (SSO_MIGRATE_ON_START) без внешних инструментов.
 package migrations
 
 import "embed"

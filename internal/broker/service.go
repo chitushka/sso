@@ -260,7 +260,7 @@ func (s *Service) fetchIdentity(ctx context.Context, p Provider, code string, no
 		return IdentityClaims{}, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json") // GitHub answers form-encoded without it
+	req.Header.Set("Accept", "application/json") // Без этого GitHub возвращает данные в формате формы.
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return IdentityClaims{}, err

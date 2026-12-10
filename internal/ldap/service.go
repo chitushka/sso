@@ -43,9 +43,6 @@ func (s *Service) Create(ctx context.Context, p Provider) (Provider, error) {
 	if p.EmailAttribute == "" {
 		p.EmailAttribute = "mail"
 	}
-	if p.DisplayNameAttribute == "" {
-		p.DisplayNameAttribute = "displayName"
-	}
 	if err := validateProviderTransport(p, s.requireTLS); err != nil {
 		return Provider{}, err
 	}

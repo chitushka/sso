@@ -135,10 +135,33 @@ func TestLDAPProviderResponsesDoNotExposeBindPassword(t *testing.T) {
 			if hasJSONKey(payload, "bind_password") {
 				t.Fatalf("ответ содержит поле bind_password: %s", rec.Body.String())
 			}
+			if hasJSONKey(payload, "display_name_attribute") {
+				t.Fatal("ответ содержит удалённую настройку LDAP")
+			}
 			if tt.method == http.MethodPut && repo.updated.BindPassword != secret {
 				t.Fatal("пустой пароль при обновлении не сохранил существующий секрет")
 			}
 		})
+	}
+}
+
+func TestLDAPRejectsRemovedDisplayNameSetting(t *testing.T) {
+	repo := &handlerRepository{}
+	router := chi.NewRouter()
+	RegisterRoutes(router, NewService(repo, nil, handlerAuditRepository{}), passthrough,
+		func(string, string) func(http.Handler) http.Handler { return passthrough })
+	for _, route := range []struct{ method, path string }{
+		{http.MethodPost, "/api/v1/ldap/providers/"},
+		{http.MethodPut, "/api/v1/ldap/providers/" + uuid.NewString()},
+		{http.MethodPost, "/api/v1/ldap/providers/test"},
+	} {
+		req := httptest.NewRequest(route.method, route.path, bytes.NewBufferString(`{"display_name_attribute":"cn"}`))
+		req.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, req)
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("%s %s принял удалённую настройку: %d", route.method, route.path, response.Code)
+		}
 	}
 }
 

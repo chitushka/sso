@@ -696,7 +696,7 @@ func administrativeCRUDEndToEnd(t *testing.T, credential string) {
 		"name": "Directory", "host": "ldap.example.org", "port": 389,
 		"bind_dn": "cn=reader,dc=example,dc=org", "bind_password": "directory-secret",
 		"base_dn": "dc=example,dc=org", "user_filter": "(uid={username})",
-		"username_attribute": "uid", "email_attribute": "mail", "display_name_attribute": "cn",
+		"username_attribute": "uid", "email_attribute": "mail",
 		"group_attribute": "memberOf", "enabled": true,
 	}
 	if resp := doJSON(t, http.MethodPost, "/api/v1/ldap/providers", credential, ldapBody, &ldapProvider); resp.StatusCode != http.StatusCreated || ldapProvider.ID == "" || ldapProvider.BindPassword != nil {
@@ -1424,14 +1424,20 @@ func TestMigrationUpDownRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var usersTable *string
-	if err := conn.QueryRow(ctx, `SELECT to_regclass('public.users')::text`).Scan(&usersTable); err != nil {
+	var remainingObjects int
+	if err := conn.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+		 WHERE n.nspname='public' AND c.relname <> 'schema_migrations'
+		 AND c.relname <> 'schema_migrations_pkey' AND c.relkind IN ('r','p','v','m','S')) +
+		(SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+		 WHERE n.nspname='public' AND NOT EXISTS (SELECT 1 FROM pg_depend d
+		 WHERE d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.deptype='e'))`).Scan(&remainingObjects); err != nil {
 		conn.Close(ctx)
 		t.Fatal(err)
 	}
 	conn.Close(ctx)
-	if usersTable != nil {
-		t.Fatalf("down migrations оставили таблицу users: %s", *usersTable)
+	if remainingObjects != 0 {
+		t.Fatalf("полный откат оставил объекты приложения: %d", remainingObjects)
 	}
 	if err := dbmigrate.Up(testURL.String()); err != nil {
 		t.Fatalf("повторный up после down: %v", err)

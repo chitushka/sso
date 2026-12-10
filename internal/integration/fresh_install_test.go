@@ -4,6 +4,7 @@ package integration
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/chitushka/sso/internal/config"
 	"github.com/chitushka/sso/internal/secrets"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -35,6 +37,7 @@ func assertFreshInstallation(t *testing.T, pool *pgxpool.Pool, databaseURL strin
 		SELECT 1 FROM role_permissions rp JOIN roles r ON r.id=rp.role_id WHERE rp.permission_id=p.id AND r.code='admin')`).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("администратору назначены не все разрешения: %v", err)
 	}
+	assertUsernameUniqueness(t, pool)
 
 	// До начала работы приложения не принимается другая версия схемы.
 	if _, err := pool.Exec(ctx, `UPDATE schema_migrations SET version=2`); err != nil {
@@ -88,5 +91,35 @@ func assertFreshInstallation(t *testing.T, pool *pgxpool.Pool, databaseURL strin
 	}
 	if err := secrets.RotateDatabaseKey(ctx, pool, key, secrets.NewAESGCM("another-test-key")); err == nil {
 		t.Fatal("ротация создала отсутствующую запись ключа")
+	}
+}
+
+func assertUsernameUniqueness(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	ctx := context.Background()
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_indexes WHERE schemaname='public'
+		AND tablename='users' AND indexdef LIKE 'CREATE UNIQUE INDEX%'
+		AND indexdef LIKE '%username%'`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("ожидался единственный уникальный индекс логина: %d, %v", count, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
+		WHERE table_schema='public' AND table_name='ldap_providers' AND column_name='display_name_attribute'`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("начальная схема содержит удалённую настройку LDAP: %v", err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	for i, username := range []string{"CaseSensitive", " casesensitive", "casesensitive "} {
+		if _, err := tx.Exec(ctx, `INSERT INTO users(username,email) VALUES($1,$2)`, username, username+"@example.test"); err != nil {
+			t.Fatalf("пробелы в логине должны оставаться значимыми (%d): %v", i, err)
+		}
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO users(username,email) VALUES('casesensitive','duplicate@example.test')`)
+	var pe *pgconn.PgError
+	if !errors.As(err, &pe) || pe.Code != "23505" || pe.ConstraintName != "idx_users_normalized_username" {
+		t.Fatalf("дубликат логина в другом регистре не отклонён нужным индексом: %v", err)
 	}
 }

@@ -24,7 +24,6 @@ const emptyForm = () => ({
   user_filter: '',
   username_attribute: '',
   email_attribute: '',
-  display_name_attribute: '',
   group_attribute: 'memberOf',
   enabled: true
 })
@@ -168,7 +167,6 @@ async function remove(p) {
       <div class="col-md-6"><label class="form-label small">{{ $t('ldap.userFilter') }}</label><input v-model="form.user_filter" class="form-control" placeholder="(&(objectClass=user)(sAMAccountName={username}))" /></div>
       <div class="col-md-2"><label class="form-label small">{{ $t('ldap.usernameAttr') }}</label><input v-model="form.username_attribute" class="form-control" placeholder="sAMAccountName" /></div>
       <div class="col-md-2"><label class="form-label small">{{ $t('ldap.emailAttr') }}</label><input v-model="form.email_attribute" class="form-control" placeholder="mail" /></div>
-      <div class="col-md-2"><label class="form-label small">{{ $t('ldap.displayNameAttr') }}</label><input v-model="form.display_name_attribute" class="form-control" placeholder="displayName" /></div>
       <div class="col-md-2"><label class="form-label small">{{ $t('ldap.groupAttr') }}</label><input v-model="form.group_attribute" class="form-control" placeholder="memberOf" /></div>
       <div class="col-12 d-flex gap-2">
         <button class="btn btn-success">{{ $t('common.save') }}</button>

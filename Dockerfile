@@ -22,7 +22,6 @@ FROM alpine:3.24
 RUN adduser -D -H -u 10001 appuser && apk add --no-cache ca-certificates
 WORKDIR /app
 COPY --from=build /out/sso-api /app/sso-api
-COPY migrations /app/migrations
 COPY --from=ui /ui/dist /app/web/admin/dist
 USER appuser
 EXPOSE 8080

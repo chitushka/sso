@@ -58,14 +58,16 @@ export const messages = {
     ldap: {
       title: 'LDAP-провайдеры', create: 'Новый провайдер', host: 'Хост', port: 'Порт', bindPassword: 'Пароль bind',
       userFilter: 'Фильтр пользователей', usernameAttr: 'Атрибут имени пользователя', emailAttr: 'Атрибут email',
-      displayNameAttr: 'Атрибут отображаемого имени', groupAttr: 'Атрибут группы', test: 'Проверить подключение',
+      groupAttr: 'Атрибут группы', test: 'Проверить подключение',
       connectionOK: 'Подключение успешно.', connectionFailed: 'Ошибка подключения: {error}', security: 'Защита', plain: 'без TLS',
       mappings: 'Сопоставления групп', mappingHelp: 'Группы каталога из атрибута {attribute} сопоставляются с группами SSO при входе.',
       selectGroup: 'Группа SSO…', addMapping: 'Добавить сопоставление', confirmDelete: 'Удалить LDAP-провайдера «{name}»?'
     },
     idp: {
       title: 'Поставщики удостоверений', create: 'Новый провайдер', help: 'Внешний вход («Продолжить через …»). Для Google и GitHub URL endpoint заполняются автоматически. Зарегистрируйте у провайдера callback:',
-      clientSecret: 'Секрет клиента', scopes: 'Scope', authorizeURL: 'URL авторизации', tokenURL: 'URL токена', userinfoURL: 'URL UserInfo',
+      clientID: 'Идентификатор клиента', clientSecret: 'Секрет клиента', scopes: 'Области доступа (scope)', authorizeURL: 'URL авторизации', tokenURL: 'URL токена', userinfoURL: 'URL UserInfo',
+      genericOIDC: 'Другой провайдер OpenID Connect', issuer: 'Издатель (issuer)', jwksURL: 'URL ключей (JWKS)',
+      immutableSource: 'Источник идентичности неизменяем. Для другого издателя или адреса сервиса создайте нового провайдера.',
       empty: 'Поставщики удостоверений не настроены.', confirmDelete: 'Удалить провайдера «{code}»? Связанные пользователи потеряют этот способ входа.'
     },
     audit: {

@@ -1,10 +1,13 @@
 package mailer
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
 	"log/slog"
+	"mime"
+	"mime/quotedprintable"
 	"net"
 	"net/mail"
 	"net/smtp"
@@ -29,8 +32,8 @@ type Config struct {
 
 func (c Config) Enabled() bool { return c.Host != "" && c.From != "" }
 
-// New returns an SMTP mailer when configured, otherwise a disabled mailer that
-// logs only non-sensitive delivery metadata.
+// New выбирает SMTP при наличии конфигурации, иначе отключает доставку
+// и записывает в журнал только нечувствительные метаданные.
 func New(cfg Config, logger *slog.Logger) Mailer {
 	if cfg.Enabled() {
 		return &SMTPMailer{cfg: cfg}
@@ -51,14 +54,23 @@ func (m *SMTPMailer) Send(ctx context.Context, to, subject, body string) error {
 		return errors.New("invalid SMTP recipient or subject")
 	}
 
+	var encodedBody bytes.Buffer
+	encoder := quotedprintable.NewWriter(&encodedBody)
+	if _, err := encoder.Write([]byte(body)); err != nil {
+		return err
+	}
+	if err := encoder.Close(); err != nil {
+		return err
+	}
 	msg := strings.Join([]string{
 		"From: " + from.String(),
 		"To: " + recipient.String(),
-		"Subject: " + subject,
+		"Subject: " + mime.QEncoding.Encode("utf-8", subject),
 		"MIME-Version: 1.0",
 		"Content-Type: text/plain; charset=utf-8",
+		"Content-Transfer-Encoding: quoted-printable",
 		"",
-		body,
+		encodedBody.String(),
 	}, "\r\n")
 
 	dialer := net.Dialer{Timeout: 10 * time.Second}
@@ -112,8 +124,8 @@ func (m *SMTPMailer) Send(ctx context.Context, to, subject, body string) error {
 	return c.Quit()
 }
 
-// DisabledMailer is used in development when SMTP is not configured. Message
-// bodies are deliberately discarded because they contain recovery credentials.
+// DisabledMailer используется при разработке без настроенного SMTP. Тела писем
+// отбрасываются, поскольку содержат учётные данные для восстановления доступа.
 type DisabledMailer struct{ logger *slog.Logger }
 
 func (m *DisabledMailer) Send(_ context.Context, to, subject, _ string) error {

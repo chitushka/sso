@@ -137,9 +137,9 @@ func (c *Client) TestConnection(ctx context.Context, p Provider) error {
 	return operationError(ctx, connection.conn.Bind(p.BindDN, p.BindPassword))
 }
 func (c *Client) Authenticate(ctx context.Context, p Provider, username, password string) (Identity, error) {
-	// An empty password turns the user bind below into an LDAP "unauthenticated
-	// bind" (RFC 4513 §5.1.2), which many directories accept as success — that
-	// would be an authentication bypass. Reject it before touching the server.
+	// Пустой пароль превращает bind пользователя в «unauthenticated bind»
+	// (RFC 4513 §5.1.2), который многие каталоги считают успешным.
+	// Отклоняем его до обращения к серверу, исключая обход аутентификации.
 	if password == "" {
 		return Identity{}, ErrInvalidCredentials
 	}

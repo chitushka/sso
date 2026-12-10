@@ -60,5 +60,5 @@ func newRecoveryCode() (string, error) {
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
-	return hex.EncodeToString(b), nil // 10 hex chars, e.g. 3f9c21ab04
+	return hex.EncodeToString(b), nil // 10 шестнадцатеричных символов, например 3f9c21ab04.
 }

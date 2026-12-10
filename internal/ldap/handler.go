@@ -14,42 +14,40 @@ import (
 // providerResponse намеренно не содержит BindPassword: транспортный слой не
 // должен возвращать расшифрованный секрет ни при каких правах вызывающего.
 type providerResponse struct {
-	ID                   uuid.UUID `json:"id"`
-	Name                 string    `json:"name"`
-	Host                 string    `json:"host"`
-	Port                 int       `json:"port"`
-	UseTLS               bool      `json:"use_tls"`
-	StartTLS             bool      `json:"start_tls"`
-	BindDN               string    `json:"bind_dn"`
-	BaseDN               string    `json:"base_dn"`
-	UserFilter           string    `json:"user_filter"`
-	UsernameAttribute    string    `json:"username_attribute"`
-	EmailAttribute       string    `json:"email_attribute"`
-	DisplayNameAttribute string    `json:"display_name_attribute"`
-	GroupAttribute       string    `json:"group_attribute"`
-	Enabled              bool      `json:"enabled"`
-	CreatedAt            time.Time `json:"created_at"`
-	UpdatedAt            time.Time `json:"updated_at"`
+	ID                uuid.UUID `json:"id"`
+	Name              string    `json:"name"`
+	Host              string    `json:"host"`
+	Port              int       `json:"port"`
+	UseTLS            bool      `json:"use_tls"`
+	StartTLS          bool      `json:"start_tls"`
+	BindDN            string    `json:"bind_dn"`
+	BaseDN            string    `json:"base_dn"`
+	UserFilter        string    `json:"user_filter"`
+	UsernameAttribute string    `json:"username_attribute"`
+	EmailAttribute    string    `json:"email_attribute"`
+	GroupAttribute    string    `json:"group_attribute"`
+	Enabled           bool      `json:"enabled"`
+	CreatedAt         time.Time `json:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
 }
 
 func newProviderResponse(p Provider) providerResponse {
 	return providerResponse{
-		ID:                   p.ID,
-		Name:                 p.Name,
-		Host:                 p.Host,
-		Port:                 p.Port,
-		UseTLS:               p.UseTLS,
-		StartTLS:             p.StartTLS,
-		BindDN:               p.BindDN,
-		BaseDN:               p.BaseDN,
-		UserFilter:           p.UserFilter,
-		UsernameAttribute:    p.UsernameAttribute,
-		EmailAttribute:       p.EmailAttribute,
-		DisplayNameAttribute: p.DisplayNameAttribute,
-		GroupAttribute:       p.GroupAttribute,
-		Enabled:              p.Enabled,
-		CreatedAt:            p.CreatedAt,
-		UpdatedAt:            p.UpdatedAt,
+		ID:                p.ID,
+		Name:              p.Name,
+		Host:              p.Host,
+		Port:              p.Port,
+		UseTLS:            p.UseTLS,
+		StartTLS:          p.StartTLS,
+		BindDN:            p.BindDN,
+		BaseDN:            p.BaseDN,
+		UserFilter:        p.UserFilter,
+		UsernameAttribute: p.UsernameAttribute,
+		EmailAttribute:    p.EmailAttribute,
+		GroupAttribute:    p.GroupAttribute,
+		Enabled:           p.Enabled,
+		CreatedAt:         p.CreatedAt,
+		UpdatedAt:         p.UpdatedAt,
 	}
 }
 

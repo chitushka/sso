@@ -83,9 +83,9 @@ async function remove(p) {
   </div>
   <p class="text-muted small">
     {{ $t('idp.help') }}
-    <code>{issuer}/oauth2/broker/{code}/callback</code> у провайдера.
+    <code>{issuer}/oauth2/broker/{code}/callback</code>
   </p>
-  <p v-if="editingId" class="text-muted">Источник идентичности неизменяем. Для другого issuer или endpoint создайте нового провайдера.</p>
+  <p v-if="editingId" class="text-muted">{{ $t('idp.immutableSource') }}</p>
   <div v-if="error" class="alert alert-danger py-2">{{ error }}</div>
 
   <form v-if="formOpen" class="card card-body mb-3" @submit.prevent="save">
@@ -95,12 +95,12 @@ async function remove(p) {
       <div class="col-md-2">
         <label class="form-label small">{{ $t('common.type') }}</label>
         <select v-model="form.type" :disabled="!!editingId" class="form-select">
-          <option value="google">google</option>
-          <option value="github">github</option>
-          <option value="oidc">generic oidc</option>
+          <option value="google">Google</option>
+          <option value="github">GitHub</option>
+          <option value="oidc">{{ $t('idp.genericOIDC') }}</option>
         </select>
       </div>
-      <div class="col-md-5"><label class="form-label small">Client ID</label><input v-model="form.client_id" :disabled="!!editingId" class="form-control" required /></div>
+      <div class="col-md-5"><label class="form-label small">{{ $t('idp.clientID') }}</label><input v-model="form.client_id" :disabled="!!editingId" class="form-control" required /></div>
       <div class="col-md-5">
         <label class="form-label small">{{ $t('idp.clientSecret') }} <span v-if="editingId" class="text-muted">{{ $t('common.emptyKeep') }}</span></label>
         <input v-model="form.client_secret" type="password" class="form-control" />
@@ -110,8 +110,8 @@ async function remove(p) {
         <div class="form-check"><input v-model="form.enabled" class="form-check-input" type="checkbox" id="idpEnabled" /><label class="form-check-label" for="idpEnabled">{{ $t('common.enabled') }}</label></div>
       </div>
       <template v-if="form.type === 'oidc'">
-        <div class="col-md-6"><label class="form-label small">Issuer</label><input v-model="form.issuer" :disabled="!!editingId" class="form-control" required /></div>
-        <div class="col-md-6"><label class="form-label small">JWKS URL</label><input v-model="form.jwks_url" :disabled="!!editingId" class="form-control" required /></div>
+        <div class="col-md-6"><label class="form-label small">{{ $t('idp.issuer') }}</label><input v-model="form.issuer" :disabled="!!editingId" class="form-control" required /></div>
+        <div class="col-md-6"><label class="form-label small">{{ $t('idp.jwksURL') }}</label><input v-model="form.jwks_url" :disabled="!!editingId" class="form-control" required /></div>
         <div class="col-md-4"><label class="form-label small">{{ $t('idp.authorizeURL') }}</label><input v-model="form.authorize_url" :disabled="!!editingId" class="form-control" required /></div>
         <div class="col-md-4"><label class="form-label small">{{ $t('idp.tokenURL') }}</label><input v-model="form.token_url" :disabled="!!editingId" class="form-control" required /></div>
         <div class="col-md-4"><label class="form-label small">{{ $t('idp.userinfoURL') }}</label><input v-model="form.userinfo_url" :disabled="!!editingId" class="form-control" required /></div>
@@ -124,7 +124,7 @@ async function remove(p) {
   </form>
 
   <table class="table table-hover align-middle">
-    <thead><tr><th>{{ $t('common.code') }}</th><th>{{ $t('common.name') }}</th><th>{{ $t('common.type') }}</th><th>Client ID</th><th>{{ $t('common.enabled') }}</th><th class="text-end">{{ $t('common.actions') }}</th></tr></thead>
+    <thead><tr><th>{{ $t('common.code') }}</th><th>{{ $t('common.name') }}</th><th>{{ $t('common.type') }}</th><th>{{ $t('idp.clientID') }}</th><th>{{ $t('common.enabled') }}</th><th class="text-end">{{ $t('common.actions') }}</th></tr></thead>
     <tbody>
       <tr v-for="p in providers" :key="p.id">
         <td><code>{{ p.code }}</code></td>
