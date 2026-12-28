@@ -26,6 +26,7 @@ DROP TABLE public.audit_logs,
     public.user_roles,
     public.users;
 
+DROP FUNCTION public.prepare_audit_months();
 DROP FUNCTION public.revoke_login_credentials();
 DROP FUNCTION public.advance_auth_version();
 DROP FUNCTION public.write_security_audit();

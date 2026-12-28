@@ -19,7 +19,7 @@ func NewPostgresRepository(pool *pgxpool.Pool) *PostgresRepository {
 
 func (r *PostgresRepository) Count(ctx context.Context) (int64, error) {
 	var count int64
-	err := r.pool.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&count)
+	err := r.pool.ReadRow(ctx, `SELECT count(*) FROM users`).Scan(&count)
 	return count, err
 }
 

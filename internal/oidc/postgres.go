@@ -36,7 +36,7 @@ func (s *PostgresKeyStore) scanKey(row pgx.Row) (SigningKey, error) {
 	return k, err
 }
 func (s *PostgresKeyStore) ActiveKey(ctx context.Context) (SigningKey, error) {
-	return s.scanKey(s.pool.QueryRow(ctx, `SELECT id,kid,alg,private_key_pem,public_key_pem,status,created_at,expires_at FROM oidc_signing_keys WHERE status='active' ORDER BY created_at DESC LIMIT 1`))
+	return s.scanKey(s.pool.ReadRow(ctx, `SELECT id,kid,alg,private_key_pem,public_key_pem,status,created_at,expires_at FROM oidc_signing_keys WHERE status='active' ORDER BY created_at DESC LIMIT 1`))
 }
 func (s *PostgresKeyStore) encryptKey(k SigningKey) (SigningKey, error) {
 	encrypted, err := s.encryptor.Encrypt(k.PrivateKeyPEM)

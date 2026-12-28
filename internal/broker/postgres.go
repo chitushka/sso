@@ -73,7 +73,7 @@ func (r *PostgresRepository) List(ctx context.Context) ([]Provider, error) {
 	return out, rows.Err()
 }
 func (r *PostgresRepository) FindByCode(ctx context.Context, code string) (Provider, error) {
-	return r.scanProvider(r.pool.QueryRow(ctx, `SELECT `+providerCols+` FROM identity_providers WHERE code=$1`, code))
+	return r.scanProvider(r.pool.ReadRow(ctx, `SELECT `+providerCols+` FROM identity_providers WHERE code=$1`, code))
 }
 func (r *PostgresRepository) Create(ctx context.Context, p Provider) (Provider, error) {
 	enc, err := r.encryptor.Encrypt(p.ClientSecret)
@@ -92,7 +92,7 @@ func (r *PostgresRepository) Create(ctx context.Context, p Provider) (Provider, 
 func (r *PostgresRepository) Update(ctx context.Context, p Provider) (Provider, error) {
 	// Пустой секрет сохраняет прежнее значение, как и в настройках LDAP-провайдера.
 	if p.ClientSecret == "" {
-		current, err := r.scanProvider(r.pool.QueryRow(ctx, `SELECT `+providerCols+` FROM identity_providers WHERE id=$1`, p.ID))
+		current, err := r.scanProvider(r.pool.ReadRow(ctx, `SELECT `+providerCols+` FROM identity_providers WHERE id=$1`, p.ID))
 		if err != nil {
 			return Provider{}, err
 		}

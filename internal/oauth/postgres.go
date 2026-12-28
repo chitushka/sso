@@ -76,13 +76,13 @@ func (r *PostgresRepository) ListClients(ctx context.Context) ([]Client, error) 
 	return out, rows.Err()
 }
 func (r *PostgresRepository) FindClientByClientID(ctx context.Context, clientID string) (Client, error) {
-	return scanClient(r.pool.QueryRow(ctx, `SELECT `+clientCols+` FROM oauth_clients WHERE client_id=$1`, clientID))
+	return scanClient(r.pool.ReadRow(ctx, `SELECT `+clientCols+` FROM oauth_clients WHERE client_id=$1`, clientID))
 }
 func (r *PostgresRepository) UpdateClient(ctx context.Context, c Client) (Client, error) {
 	return scanClient(r.pool.QueryRow(ctx, `UPDATE oauth_clients SET name=$2,redirect_uris=$3,allowed_scopes=$4,post_logout_redirect_uris=$5,backchannel_logout_uri=$6,skip_consent=$7,enabled=$8,updated_at=now() WHERE id=$1 RETURNING `+clientCols, c.ID, c.Name, c.RedirectURIs, c.AllowedScopes, c.PostLogoutRedirectURIs, c.BackchannelLogoutURI, c.SkipConsent, c.Enabled))
 }
 func (r *PostgresRepository) FindClientByID(ctx context.Context, id uuid.UUID) (Client, error) {
-	return scanClient(r.pool.QueryRow(ctx, `SELECT `+clientCols+` FROM oauth_clients WHERE id=$1`, id))
+	return scanClient(r.pool.ReadRow(ctx, `SELECT `+clientCols+` FROM oauth_clients WHERE id=$1`, id))
 }
 func (r *PostgresRepository) RotateClientSecret(ctx context.Context, id uuid.UUID) (Client, string, error) {
 	raw, err := secret()
@@ -115,12 +115,12 @@ func scanRefreshToken(row pgx.Row) (RefreshToken, error) {
 	return t, err
 }
 func (r *PostgresRepository) FindRefreshTokenByHash(ctx context.Context, hash string) (RefreshToken, error) {
-	return scanRefreshToken(r.pool.QueryRow(ctx, `SELECT `+refreshCols+` FROM refresh_tokens WHERE token_hash=$1`, hash))
+	return scanRefreshToken(r.pool.ReadRow(ctx, `SELECT `+refreshCols+` FROM refresh_tokens WHERE token_hash=$1`, hash))
 }
 
 func (r *PostgresRepository) RevokeRefreshFamily(ctx context.Context, familyID uuid.UUID) error {
 	var userID uuid.UUID
-	err := r.pool.QueryRow(ctx, `SELECT user_id FROM refresh_tokens WHERE family_id=$1 LIMIT 1`, familyID).Scan(&userID)
+	err := r.pool.ReadRow(ctx, `SELECT user_id FROM refresh_tokens WHERE family_id=$1 LIMIT 1`, familyID).Scan(&userID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -134,7 +134,7 @@ func (r *PostgresRepository) RevokeRefreshTokensByUser(ctx context.Context, user
 }
 func (r *PostgresRepository) GetConsent(ctx context.Context, userID uuid.UUID, clientID string) (UserConsent, error) {
 	var c UserConsent
-	err := r.pool.QueryRow(ctx, `SELECT user_id,client_id,scopes,granted_at FROM user_consents WHERE user_id=$1 AND client_id=$2`, userID, clientID).Scan(&c.UserID, &c.ClientID, &c.Scopes, &c.GrantedAt)
+	err := r.pool.ReadRow(ctx, `SELECT user_id,client_id,scopes,granted_at FROM user_consents WHERE user_id=$1 AND client_id=$2`, userID, clientID).Scan(&c.UserID, &c.ClientID, &c.Scopes, &c.GrantedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, storage.ErrNotFound
 	}
@@ -159,7 +159,7 @@ func (r *PostgresRepository) CreateAuthorizationRequest(ctx context.Context, req
 }
 
 func (r *PostgresRepository) FindAuthorizationRequest(ctx context.Context, hash string) (AuthorizationRequest, error) {
-	return scanAuthorizationRequest(r.pool.QueryRow(ctx, `SELECT `+authorizationRequestCols+` FROM oauth_authorization_requests WHERE request_hash=$1 AND expires_at>now()`, hash))
+	return scanAuthorizationRequest(r.pool.ReadRow(ctx, `SELECT `+authorizationRequestCols+` FROM oauth_authorization_requests WHERE request_hash=$1 AND expires_at>now()`, hash))
 }
 
 // ConsumeAuthorizationRequest атомарно удаляет одноразовый контекст. Это не

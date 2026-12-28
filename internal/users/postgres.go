@@ -86,16 +86,16 @@ func (r *PostgresRepository) UpsertLDAP(ctx context.Context, u User) (User, erro
 	return scanUser(row)
 }
 func (r *PostgresRepository) FindByID(ctx context.Context, id uuid.UUID) (User, error) {
-	return scanUser(r.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id=$1`, id))
+	return scanUser(r.pool.ReadRow(ctx, `SELECT `+userCols+` FROM users WHERE id=$1`, id))
 }
 func (r *PostgresRepository) FindByUsername(ctx context.Context, username string) (User, error) {
-	return scanUser(r.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE lower(username)=$1`, NormalizeUsername(username)))
+	return scanUser(r.pool.ReadRow(ctx, `SELECT `+userCols+` FROM users WHERE lower(username)=$1`, NormalizeUsername(username)))
 }
 func (r *PostgresRepository) FindByEmail(ctx context.Context, email string) (User, error) {
-	return scanUser(r.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE lower(email)=lower($1) AND status <> 'deleted' ORDER BY created_at ASC LIMIT 1`, email))
+	return scanUser(r.pool.ReadRow(ctx, `SELECT `+userCols+` FROM users WHERE lower(email)=lower($1) AND status <> 'deleted' ORDER BY created_at ASC LIMIT 1`, email))
 }
 func (r *PostgresRepository) List(ctx context.Context, limit, offset int) ([]User, error) {
-	rows, err := r.pool.Query(ctx, `SELECT `+userCols+` FROM users ORDER BY created_at DESC LIMIT $1 OFFSET $2`, limit, offset)
+	rows, err := r.pool.Query(ctx, `SELECT `+userCols+` FROM users ORDER BY created_at DESC,id DESC LIMIT $1 OFFSET $2`, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +158,7 @@ func (r *PostgresRepository) TouchLastLogin(ctx context.Context, id uuid.UUID) e
 func (r *PostgresRepository) AccessState(ctx context.Context, id uuid.UUID) (bool, *time.Time, error) {
 	var status Status
 	var t *time.Time
-	err := r.pool.QueryRow(ctx, `SELECT status, tokens_invalid_before FROM users WHERE id=$1`, id).Scan(&status, &t)
+	err := r.pool.ReadRow(ctx, `SELECT status, tokens_invalid_before FROM users WHERE id=$1`, id).Scan(&status, &t)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil, storage.ErrNotFound
 	}

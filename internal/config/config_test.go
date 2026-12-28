@@ -5,6 +5,31 @@ import (
 	"time"
 )
 
+func TestAuditRetention(t *testing.T) {
+	t.Setenv("SSO_ENV", "local")
+	t.Setenv("SSO_DATABASE_URL", "postgres://localhost/sso_test")
+	t.Setenv("SSO_ENCRYPTION_KEY", "integration-only-test-key-long-enough")
+	for _, tc := range []struct {
+		db, archive         string
+		wantDB, wantArchive int
+	}{
+		{"", "", 3, 5}, {"2", "7", 2, 7}, {"0", "7", 0, 0}, {"1", "-1", 0, 0}, {"1", "abc", 0, 0},
+	} {
+		t.Setenv("SSO_AUDIT_DB_YEARS", tc.db)
+		t.Setenv("SSO_AUDIT_ARCHIVE_YEARS", tc.archive)
+		cfg, err := Load()
+		if tc.wantDB == 0 {
+			if err == nil {
+				t.Fatal("Принят неверный срок хранения")
+			}
+			continue
+		}
+		if err != nil || cfg.AuditDBYears != tc.wantDB || cfg.AuditArchiveYears != tc.wantArchive {
+			t.Fatal(tc, err)
+		}
+	}
+}
+
 func validProductionConfig() Config {
 	return Config{
 		Env:      "production",

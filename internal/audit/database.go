@@ -62,6 +62,10 @@ func (d *Database) Exec(ctx context.Context, sql string, args ...any) (pgconn.Co
 func (d *Database) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
 	return d.pool.Query(ctx, sql, args...)
 }
+func (d *Database) ReadRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	return d.pool.QueryRow(ctx, sql, args...)
+}
+
 func (d *Database) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
 	tx, err := d.Begin(ctx)
 	if err != nil {

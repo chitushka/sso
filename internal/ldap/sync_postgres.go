@@ -8,7 +8,7 @@ import (
 
 func (r *PostgresRepository) pending(ctx context.Context, p Provider) ([]syncUser, error) {
 	var lag int64
-	if err := r.pool.QueryRow(ctx, `SELECT COALESCE((SELECT EXTRACT(EPOCH FROM now()-coalesce(ldap_synced_at,created_at))::bigint FROM users WHERE source='ldap' AND status='active' AND ldap_provider_id=$1 ORDER BY ldap_synced_at NULLS FIRST,created_at LIMIT 1),0)`, p.ID).Scan(&lag); err != nil {
+	if err := r.pool.ReadRow(ctx, `SELECT COALESCE((SELECT EXTRACT(EPOCH FROM now()-coalesce(ldap_synced_at,created_at))::bigint FROM users WHERE source='ldap' AND status='active' AND ldap_provider_id=$1 ORDER BY ldap_synced_at NULLS FIRST,created_at LIMIT 1),0)`, p.ID).Scan(&lag); err != nil {
 		return nil, err
 	}
 	syncLag.Store(lag)

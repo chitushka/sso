@@ -65,7 +65,7 @@ func (r *PostgresRepository) CreateRole(ctx context.Context, role Role) (Role, e
 }
 
 func (r *PostgresRepository) FindRoleByID(ctx context.Context, id uuid.UUID) (Role, error) {
-	return scanRole(r.pool.QueryRow(ctx, `SELECT id,code,name,coalesce(description,''),created_at,updated_at FROM roles WHERE id=$1`, id))
+	return scanRole(r.pool.ReadRow(ctx, `SELECT id,code,name,coalesce(description,''),created_at,updated_at FROM roles WHERE id=$1`, id))
 }
 
 func (r *PostgresRepository) UpdateRole(ctx context.Context, role Role) (Role, error) {
@@ -154,7 +154,7 @@ func (r *PostgresRepository) RemovePermissionFromRole(ctx context.Context, roleI
 // HasPermission checks roles granted directly and via group membership.
 func (r *PostgresRepository) HasPermission(ctx context.Context, userID uuid.UUID, resource, action string) (bool, error) {
 	var ok bool
-	err := r.pool.QueryRow(ctx, `SELECT EXISTS (
+	err := r.pool.ReadRow(ctx, `SELECT EXISTS (
 		SELECT 1
 		FROM role_permissions rp
 		JOIN permissions p ON p.id = rp.permission_id
@@ -206,7 +206,7 @@ func (r *PostgresRepository) CreateGroup(ctx context.Context, g Group) (Group, e
 	return created, err
 }
 func (r *PostgresRepository) FindGroupByID(ctx context.Context, id uuid.UUID) (Group, error) {
-	return scanGroup(r.pool.QueryRow(ctx, `SELECT `+groupCols+` FROM groups WHERE id=$1`, id))
+	return scanGroup(r.pool.ReadRow(ctx, `SELECT `+groupCols+` FROM groups WHERE id=$1`, id))
 }
 func (r *PostgresRepository) UpdateGroup(ctx context.Context, g Group) (Group, error) {
 	return scanGroup(r.pool.QueryRow(ctx, `UPDATE groups SET name=$2,description=$3,updated_at=now() WHERE id=$1 RETURNING `+groupCols, g.ID, g.Name, g.Description))

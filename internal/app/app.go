@@ -110,6 +110,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 		return clients[op].Allow(ctx, "oauth:"+op+":"+key)
 	})
 	metrics := middleware.NewMetrics().WithRateLimiter(localRateLimiter).WithLoginLimiter(authSvc)
+	metrics.WithStorageSizes(auditRepo.StorageSizes)
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(func(next http.Handler) http.Handler {

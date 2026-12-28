@@ -89,7 +89,7 @@ CREATE TABLE public.audit_logs (
     ip text,
     user_agent text,
     created_at timestamp with time zone DEFAULT now() NOT NULL
-);
+) PARTITION BY RANGE (created_at);
 
 CREATE TABLE public.broker_login_states (
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
@@ -388,8 +388,40 @@ CREATE TABLE public.users (
     CONSTRAINT users_status_check CHECK ((status = ANY (ARRAY['active'::text, 'blocked'::text, 'pending'::text, 'deleted'::text])))
 );
 
-ALTER TABLE ONLY public.audit_logs
-    ADD CONSTRAINT audit_logs_pkey PRIMARY KEY (id);
+ALTER TABLE public.audit_logs ADD CONSTRAINT audit_logs_pkey PRIMARY KEY (created_at,id);
+CREATE INDEX audit_actor_time ON public.audit_logs(actor_user_id,created_at DESC,id DESC) WHERE actor_user_id IS NOT NULL;
+CREATE INDEX audit_action_time ON public.audit_logs(action,created_at DESC,id DESC);
+CREATE FUNCTION public.prepare_audit_months() RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+DECLARE
+    start_month date := date_trunc('month',now() AT TIME ZONE 'UTC')::date;
+    m date;
+    part text;
+BEGIN
+    PERFORM pg_advisory_xact_lock(14339211);
+    FOR i IN 0..3 LOOP
+        m := start_month + make_interval(months => i);
+        part := 'audit_logs_' || to_char(m,'YYYYMM');
+        IF to_regclass('public.' || part) IS NULL THEN
+            EXECUTE format('CREATE TABLE public.%I PARTITION OF public.audit_logs FOR VALUES FROM (%L) TO (%L)',
+                part, m::timestamp AT TIME ZONE 'UTC', (m+interval '1 month') AT TIME ZONE 'UTC');
+        END IF;
+    END LOOP;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION public.prepare_audit_months() FROM PUBLIC;
+SELECT public.prepare_audit_months();
+CREATE TABLE public.audit_logs_default PARTITION OF public.audit_logs DEFAULT;
+
+CREATE INDEX sessions_active_user ON public.sessions(user_id,created_at DESC) WHERE revoked_at IS NULL;
+CREATE INDEX codes_unused_user ON public.oauth_authorization_codes(user_id) WHERE used_at IS NULL;
+CREATE INDEX users_created ON public.users(created_at DESC,id DESC);
+CREATE INDEX sessions_expiry ON public.sessions(expires_at);
+CREATE INDEX sessions_revoked ON public.sessions(revoked_at) WHERE revoked_at IS NOT NULL;
+CREATE INDEX codes_expiry ON public.oauth_authorization_codes(expires_at);
+CREATE INDEX refresh_expiry ON public.refresh_tokens(expires_at);
+CREATE INDEX refresh_revoked ON public.refresh_tokens(revoked_at) WHERE revoked_at IS NOT NULL;
+CREATE INDEX one_time_expiry ON public.one_time_tokens(expires_at);
+CREATE INDEX one_time_used ON public.one_time_tokens(used_at) WHERE used_at IS NOT NULL;
 
 ALTER TABLE ONLY public.broker_login_states
     ADD CONSTRAINT broker_login_states_pkey PRIMARY KEY (state_hash);

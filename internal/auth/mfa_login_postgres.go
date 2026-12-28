@@ -33,7 +33,7 @@ func (r *PostgresSessionRepository) CreateMFALogin(ctx context.Context, pending 
 
 func (r *PostgresSessionRepository) FindMFALogin(ctx context.Context, hash string) (MFALogin, error) {
 	var pending MFALogin
-	err := r.pool.QueryRow(ctx, `SELECT c.token_hash,c.user_id,c.auth_version FROM mfa_login_challenges c
+	err := r.pool.ReadRow(ctx, `SELECT c.token_hash,c.user_id,c.auth_version FROM mfa_login_challenges c
 		JOIN users u ON u.id=c.user_id AND u.auth_version=c.auth_version
 		WHERE c.token_hash=$1 AND c.expires_at>clock_timestamp() AND u.status='active' AND u.mfa_enabled`, hash).
 		Scan(&pending.TokenHash, &pending.UserID, &pending.AuthVersion)

@@ -15,16 +15,17 @@ import (
 )
 
 type Config struct {
-	Env          string
-	HTTP         HTTPConfig
-	Database     DatabaseConfig
-	Security     SecurityConfig
-	Token        TokenConfig
-	CORS         CORSConfig
-	OIDC         OIDCConfig
-	Logging      LoggingConfig
-	SMTP         SMTPConfig
-	HTTPSecurity HTTPSecurityConfig
+	AuditDBYears, AuditArchiveYears int
+	Env                             string
+	HTTP                            HTTPConfig
+	Database                        DatabaseConfig
+	Security                        SecurityConfig
+	Token                           TokenConfig
+	CORS                            CORSConfig
+	OIDC                            OIDCConfig
+	Logging                         LoggingConfig
+	SMTP                            SMTPConfig
+	HTTPSecurity                    HTTPSecurityConfig
 }
 
 type HTTPConfig struct {
@@ -104,7 +105,9 @@ func Load() (Config, error) {
 	}
 
 	cfg := Config{
-		Env: runtimeEnv,
+		AuditDBYears:      integer("SSO_AUDIT_DB_YEARS", 3),
+		AuditArchiveYears: integer("SSO_AUDIT_ARCHIVE_YEARS", 5),
+		Env:               runtimeEnv,
 		HTTP: HTTPConfig{
 			Address: env("SSO_HTTP_ADDR", ":8080"),
 		},
@@ -144,6 +147,9 @@ func Load() (Config, error) {
 
 	if err := errors.Join(parseErrs...); err != nil {
 		return Config{}, err
+	}
+	if cfg.AuditDBYears < 1 || cfg.AuditDBYears > 100 || cfg.AuditArchiveYears < 1 || cfg.AuditArchiveYears > 100 {
+		return Config{}, errors.New("SSO_AUDIT_DB_YEARS и SSO_AUDIT_ARCHIVE_YEARS должны быть от 1 до 100")
 	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err

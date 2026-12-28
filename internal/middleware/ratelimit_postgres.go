@@ -64,7 +64,7 @@ func (l *PostgresTokenBucketLimiter) cleanupExpired(ctx context.Context) {
 	if l.calls.Add(1)%1024 != 0 {
 		return
 	}
-	_, _ = l.pool.Exec(ctx, `DELETE FROM rate_limit_buckets WHERE key_hash IN (
-		SELECT key_hash FROM rate_limit_buckets WHERE expires_at < now() ORDER BY expires_at LIMIT 1000
+	_, _ = l.pool.Exec(ctx, `DELETE FROM rate_limit_buckets WHERE expires_at < now() AND key_hash IN (
+		SELECT key_hash FROM rate_limit_buckets WHERE expires_at < now() ORDER BY expires_at LIMIT 500 FOR UPDATE SKIP LOCKED
 	)`)
 }

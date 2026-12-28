@@ -22,6 +22,9 @@ var version = "dev"
 
 func main() {
 	if len(os.Args) > 1 {
+		if os.Args[1] == "audit-archive" {
+			os.Exit(runArchive(os.Args[2:]))
+		}
 		if len(os.Args) == 2 && os.Args[1] == "bootstrap-admin" {
 			os.Exit(runBootstrapAdmin())
 		}

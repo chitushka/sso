@@ -60,7 +60,7 @@ func (r *PostgresSessionRepository) Create(ctx context.Context, s Session) (Sess
 }
 func (r *PostgresSessionRepository) FindByTokenHash(ctx context.Context, hash string) (Session, error) {
 	var s Session
-	err := r.pool.QueryRow(ctx, `SELECT id,user_id,token_hash,ip,user_agent,expires_at,revoked_at,auth_time,mfa_version FROM sessions WHERE token_hash=$1`, hash).Scan(&s.ID, &s.UserID, &s.TokenHash, &s.IP, &s.UserAgent, &s.ExpiresAt, &s.RevokedAt, &s.AuthTime, &s.MFAVersion)
+	err := r.pool.ReadRow(ctx, `SELECT id,user_id,token_hash,ip,user_agent,expires_at,revoked_at,auth_time,mfa_version FROM sessions WHERE token_hash=$1`, hash).Scan(&s.ID, &s.UserID, &s.TokenHash, &s.IP, &s.UserAgent, &s.ExpiresAt, &s.RevokedAt, &s.AuthTime, &s.MFAVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, storage.ErrNotFound
 	}

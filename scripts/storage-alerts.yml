@@ -1,0 +1,31 @@
+groups:
+  - name: sso-storage
+    rules:
+      - alert: SSOStorageMetricsUnavailable
+        expr: sso_storage_scrape_error > 0 or absent(sso_storage_scrape_error)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Не поступают метрики объёма таблиц SSO"
+      - alert: SSOTableGrowth
+        expr: delta(sso_table_bytes[1h]) > 1073741824
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Таблица SSO {{ $labels.table }} выросла более чем на 1 ГиБ за час"
+      - alert: SSOPostgresDiskLow
+        expr: node_filesystem_avail_bytes{job="sso-postgres-node",fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes < 0.15
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Свободно менее 15% на {{ $labels.instance }} {{ $labels.mountpoint }}"
+      - alert: SSOPostgresDiskUnknown
+        expr: absent(node_filesystem_avail_bytes{job="sso-postgres-node"})
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Нет данных о дисках PostgreSQL SSO"

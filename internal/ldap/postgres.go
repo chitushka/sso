@@ -60,10 +60,10 @@ func (r *PostgresRepository) List(ctx context.Context) ([]Provider, error) {
 	return out, rows.Err()
 }
 func (r *PostgresRepository) FindByID(ctx context.Context, id uuid.UUID) (Provider, error) {
-	return r.scanProvider(r.pool.QueryRow(ctx, `SELECT `+ldapCols+` FROM ldap_providers WHERE id=$1`, id))
+	return r.scanProvider(r.pool.ReadRow(ctx, `SELECT `+ldapCols+` FROM ldap_providers WHERE id=$1`, id))
 }
 func (r *PostgresRepository) EnabledProvider(ctx context.Context) (Provider, error) {
-	return r.scanProvider(r.pool.QueryRow(ctx, `SELECT `+ldapCols+` FROM ldap_providers WHERE enabled=true`))
+	return r.scanProvider(r.pool.ReadRow(ctx, `SELECT `+ldapCols+` FROM ldap_providers WHERE enabled=true`))
 }
 func (r *PostgresRepository) Update(ctx context.Context, p Provider) (Provider, error) {
 	enc, err := r.encryptor.Encrypt(p.BindPassword)

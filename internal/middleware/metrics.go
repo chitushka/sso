@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"fmt"
 	"github.com/chitushka/sso/internal/auth"
 	"github.com/chitushka/sso/internal/ldap"
@@ -17,6 +18,7 @@ import (
 // Prometheus text format. Kept dependency-free on purpose; swap for the
 // Prometheus client if richer instrumentation is needed.
 type Metrics struct {
+	sizes        func(context.Context) (map[string]int64, error)
 	requests     sync.Map // "METHOD path status" -> *int64
 	inflight     int64
 	totalMicros  int64
@@ -28,6 +30,11 @@ type Metrics struct {
 }
 
 func NewMetrics() *Metrics { return &Metrics{} }
+
+func (m *Metrics) WithStorageSizes(fn func(context.Context) (map[string]int64, error)) *Metrics {
+	m.sizes = fn
+	return m
+}
 
 func (m *Metrics) WithLoginLimiter(limiter interface {
 	LoginLimitStats() (uint64, uint64, uint64)
@@ -57,9 +64,22 @@ func (m *Metrics) Handler(next http.Handler) http.Handler {
 }
 
 // Expose writes the collected counters in Prometheus text exposition format.
-func (m *Metrics) Expose(w http.ResponseWriter, _ *http.Request) {
+func (m *Metrics) Expose(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 	var b strings.Builder
+	if m.sizes != nil {
+		ctx, stop := context.WithTimeout(r.Context(), 2*time.Second)
+		sizes, err := m.sizes(ctx)
+		stop()
+		if err != nil {
+			b.WriteString("sso_storage_scrape_error 1\n")
+		} else {
+			b.WriteString("sso_storage_scrape_error 0\n")
+			for table, size := range sizes {
+				fmt.Fprintf(&b, "sso_table_bytes{table=%q} %d\n", table, size)
+			}
+		}
+	}
 	busy, waiting, denied, micros := auth.HashStats()
 	failures, last, lag := ldap.SyncStats()
 	fmt.Fprintf(&b, "sso_ldap_sync_errors_total %d\nsso_ldap_sync_last_success_timestamp_seconds %d\nsso_ldap_sync_oldest_seconds %d\n", failures, last, lag)

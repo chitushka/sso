@@ -9,6 +9,27 @@ import (
 
 type PostgresRepository struct{ pool *pgxpool.Pool }
 
+// Размер включает индексы и все дочерние разделы аудита.
+func (r *PostgresRepository) StorageSizes(ctx context.Context) (map[string]int64, error) {
+	rows, err := r.pool.Query(ctx, `SELECT name,pg_total_relation_size(name::regclass)
+ FROM unnest(ARRAY['sessions','oauth_authorization_codes','users','refresh_tokens','one_time_tokens','rate_limit_buckets']) AS t(name)
+ UNION ALL SELECT 'audit_logs',sum(pg_total_relation_size(relid))::bigint FROM pg_partition_tree('public.audit_logs') WHERE isleaf`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var name string
+		var size int64
+		if err := rows.Scan(&name, &size); err != nil {
+			return nil, err
+		}
+		out[name] = size
+	}
+	return out, rows.Err()
+}
+
 func NewPostgresRepository(pool *pgxpool.Pool) *PostgresRepository {
 	return &PostgresRepository{pool: pool}
 }
@@ -36,7 +57,7 @@ func (r *PostgresRepository) List(ctx context.Context, f Filter) ([]Event, error
 		q += ` AND created_at<=$` + strconv.Itoa(len(args))
 	}
 	args = append(args, f.Limit)
-	q += ` ORDER BY created_at DESC LIMIT $` + strconv.Itoa(len(args))
+	q += ` ORDER BY created_at DESC,id DESC LIMIT $` + strconv.Itoa(len(args))
 	args = append(args, f.Offset)
 	q += ` OFFSET $` + strconv.Itoa(len(args))
 	rows, err := r.pool.Query(ctx, q, args...)

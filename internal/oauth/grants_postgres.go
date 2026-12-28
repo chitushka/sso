@@ -23,7 +23,7 @@ func scanCode(row pgx.Row) (AuthorizationCode, error) {
 }
 
 func (r *PostgresRepository) FindCodeByHash(ctx context.Context, hash string) (AuthorizationCode, error) {
-	return scanCode(r.pool.QueryRow(ctx, `SELECT `+codeCols+` FROM oauth_authorization_codes WHERE code_hash=$1`, hash))
+	return scanCode(r.pool.ReadRow(ctx, `SELECT `+codeCols+` FROM oauth_authorization_codes WHERE code_hash=$1`, hash))
 }
 
 func (r *PostgresRepository) CreateCode(ctx context.Context, c AuthorizationCode) (AuthorizationCode, error) {
