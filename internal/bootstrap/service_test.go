@@ -12,7 +12,9 @@ import (
 
 type fakeHasher struct{}
 
-func (fakeHasher) Hash(password string) (string, error) { return "hash:" + password, nil }
+func (fakeHasher) Hash(ctx context.Context, password string) (string, error) {
+	return "hash:" + password, nil
+}
 
 type fakeAudit struct{ events []audit.Event }
 

@@ -162,7 +162,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, username, password str
 		return users.User{}, fmt.Errorf("%w: LDAP directory", auth.ErrExternalAuthenticationUnavailable)
 	}
 	dn := id.DN
-	u, err := a.users.UpsertLDAP(ctx, users.User{Username: id.Username, Email: id.Email, Status: users.StatusActive, Source: users.SourceLDAP, LDAPProviderID: &id.ProviderID, LDAPDN: &dn})
+	u, err := a.users.UpsertLDAP(ctx, users.User{Username: id.Username, Email: id.Email, Status: users.StatusActive, Source: users.SourceLDAP, LDAPProviderID: &id.ProviderID, LDAPDN: &dn, LDAPObjectID: id.ObjectID})
 	if err != nil {
 		return users.User{}, fmt.Errorf("%w: LDAP user synchronization", auth.ErrExternalAuthenticationUnavailable)
 	}

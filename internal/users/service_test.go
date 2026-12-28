@@ -29,7 +29,7 @@ func (r *serviceRepository) CreatePending(_ context.Context, u User, hash string
 
 type serviceHasher struct{}
 
-func (serviceHasher) Hash(string) (string, error) { return "hash", nil }
+func (serviceHasher) Hash(context.Context, string) (string, error) { return "hash", nil }
 
 type serviceMailer struct{ body string }
 

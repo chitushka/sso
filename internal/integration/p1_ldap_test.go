@@ -49,7 +49,8 @@ func TestP1LDAPGroupSyncFailurePreventsSession(t *testing.T) {
 	t.Cleanup(func() { _ = ldapRepo.Delete(context.Background(), p.ID) })
 	name := "directory-" + uuid.NewString()
 	dn := "uid=" + name + ",dc=example"
-	u, err := f.users.UpsertLDAP(ctx, users.User{Username: name, Email: name + "@example.org", Source: users.SourceLDAP, Status: users.StatusActive, LDAPProviderID: &p.ID, LDAPDN: &dn})
+	objectID := "uuid:" + uuid.NewString()
+	u, err := f.users.UpsertLDAP(ctx, users.User{Username: name, Email: name + "@example.org", Source: users.SourceLDAP, Status: users.StatusActive, LDAPProviderID: &p.ID, LDAPDN: &dn, LDAPObjectID: objectID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +69,7 @@ func TestP1LDAPGroupSyncFailurePreventsSession(t *testing.T) {
 	if err := groups.AssignRoleToGroup(ctx, g.ID, adminRole); err != nil {
 		t.Fatal(err)
 	}
-	directory := p1Directory{identity: ldap.Identity{Username: u.Username, Email: u.Email, ProviderID: p.ID, DN: dn, Groups: []string{}}}
+	directory := p1Directory{identity: ldap.Identity{Username: u.Username, Email: u.Email, ProviderID: p.ID, DN: dn, Groups: []string{}, ObjectID: objectID}}
 	login := func(syncer ldap.GroupSyncer, client ldap.DirectoryClient) (auth.LoginResult, error) {
 		a := ldap.NewAuthenticator(p1Provider{provider: p}, client, f.users, f.audit, syncer)
 		svc := f.newService(f.hasher, f.account).WithLDAP(a)

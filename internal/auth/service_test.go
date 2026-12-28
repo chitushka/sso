@@ -57,8 +57,8 @@ func (m *memAudit) Write(_ context.Context, e audit.Event) error {
 
 type memHasher struct{}
 
-func (memHasher) Hash(p string) (string, error) { return "hash:" + p, nil }
-func (memHasher) Verify(p, h string) (bool, error) {
+func (memHasher) Hash(ctx context.Context, p string) (string, error) { return "hash:" + p, nil }
+func (memHasher) Verify(ctx context.Context, p, h string) (bool, error) {
 	return h == "hash:"+p, nil
 }
 

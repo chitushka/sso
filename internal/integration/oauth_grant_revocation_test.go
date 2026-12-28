@@ -90,6 +90,47 @@ func sourceHash(in oauth.TokenInput) string {
 	return auth.HashSessionToken(in.RefreshToken)
 }
 
+func TestRevokeRollbackAndRetry(t *testing.T) {
+	for _, mode := range []string{"audit", "commit"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newOAuthFixture(t, false)
+			in := f.source(t, "refresh_token")
+			ctx := t.Context()
+			request := oauth.RevokeInput{Token: in.RefreshToken, ClientID: in.ClientID, ClientSecret: in.ClientSecret}
+			statement := `CREATE TRIGGER p0_failure BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION p0_fail()`
+			table := "audit_logs"
+			if mode == "commit" {
+				table = "refresh_tokens"
+				statement = `CREATE CONSTRAINT TRIGGER p0_failure AFTER UPDATE ON refresh_tokens DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION p0_fail()`
+			}
+			if _, err := f.pool.Exec(ctx, `CREATE FUNCTION p0_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END; $$; `+statement); err != nil {
+				t.Fatal(err)
+			}
+			cleanup := func() {
+				if _, err := f.pool.Exec(context.Background(), "DROP TRIGGER IF EXISTS p0_failure ON "+table+"; DROP FUNCTION IF EXISTS p0_fail()"); err != nil {
+					t.Error(err)
+				}
+			}
+			defer cleanup()
+			if err := f.service.Revoke(ctx, request); err == nil {
+				t.Fatal("Отказ БД принят за успешный отзыв")
+			}
+			if f.refreshCount(t, true) != 1 {
+				t.Fatal("Нарушена атомарность отзыва")
+			}
+			cleanup()
+			for range 2 {
+				if err := f.service.Revoke(ctx, request); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if f.refreshCount(t, true) != 0 {
+				t.Fatal("Повторный отзыв не сработал")
+			}
+		})
+	}
+}
+
 func (f *oauthFixture) refreshCount(t *testing.T, live bool) int {
 	t.Helper()
 	var count int

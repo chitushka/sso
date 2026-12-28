@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/chitushka/sso/internal/account"
 	"github.com/chitushka/sso/internal/audit"
@@ -38,7 +39,17 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 		}
 		logger.Info("database migrations applied")
 	}
-	pool, err := pgxpool.New(ctx, cfg.Database.URL)
+	pc, err := pgxpool.ParseConfig(cfg.Database.URL)
+	if err != nil {
+		return nil, err
+	}
+	pc.ConnConfig.ConnectTimeout = 5 * time.Second
+	for k, v := range map[string]string{"statement_timeout": "5s", "lock_timeout": "2s", "idle_in_transaction_session_timeout": "10s"} {
+		if _, ok := pc.ConnConfig.RuntimeParams[k]; !ok {
+			pc.ConnConfig.RuntimeParams[k] = v
+		}
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, pc)
 	if err != nil {
 		return nil, err
 	}
@@ -91,9 +102,27 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 	oauthSvc.WithIDTokenIssuer(oidcSvc).WithIDTokenVerifier(oidcSvc).WithBackchannel(oidcSvc)
 	localRateLimiter := middleware.NewTokenBucketLimiter(30, 10)
 	sharedRateLimiter := middleware.NewPostgresTokenBucketLimiter(pool, 30, 10)
+	clients := map[string]middleware.RateLimiter{}
+	for op, rate := range map[string]int{"token": 600, "introspect": 1800, "revoke": 300} {
+		clients[op] = middleware.NewPostgresTokenBucketLimiter(pool, rate, rate/10)
+	}
+	oauthSvc.WithClientLimit(func(ctx context.Context, op, key string) (bool, error) {
+		return clients[op].Allow(ctx, "oauth:"+op+":"+key)
+	})
 	metrics := middleware.NewMetrics().WithRateLimiter(localRateLimiter).WithLoginLimiter(authSvc)
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			timeout := 25 * time.Second
+			if r.URL.Path == "/health/ready" {
+				timeout = 2 * time.Second
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), timeout)
+			defer cancel()
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	})
 	r.Use(middleware.RealIP(cfg.HTTPSecurity.TrustedProxies))
 	r.Use(middleware.AuditContext)
 	r.Use(metrics.Handler)
@@ -102,16 +131,22 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 	r.Use(middleware.Logger(logger))
 	r.Use(cors.Handler(cors.Options{AllowedOrigins: cfg.CORS.AllowedOrigins, AllowedMethods: []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"}, AllowedHeaders: []string{"Accept", "Authorization", "Content-Type", "X-CSRF-Token"}, AllowCredentials: true, MaxAge: 300}))
 	r.Use(middleware.BodyLimit(1 << 20)) // 1 MiB cap on request bodies
+	for _, policy := range []struct {
+		rate, burst int
+		paths       []string
+	}{
+		{600, 100, []string{"/api/v1/auth/login", "/api/v1/auth/mfa/verify"}},
+		{1200, 120, []string{"/oauth2/token"}},
+		{3600, 240, []string{"/oauth2/introspect"}},
+		{600, 100, []string{"/oauth2/revoke"}},
+	} {
+		r.Use(middleware.RateLimit(middleware.NewLayeredRateLimiter(middleware.NewTokenBucketLimiter(policy.rate, policy.burst), middleware.NewPostgresTokenBucketLimiter(pool, policy.rate, policy.burst)), policy.paths...))
+	}
 	r.Use(middleware.RateLimit(middleware.NewLayeredRateLimiter(localRateLimiter, sharedRateLimiter),
-		"/api/v1/auth/login",
-		"/api/v1/auth/mfa/verify",
 		"/api/v1/auth/password/forgot",
 		"/api/v1/auth/password/reset",
 		"/api/v1/auth/email/verify",
-		"/api/v1/auth/email/resend",
-		"/oauth2/token",
-		"/oauth2/revoke",
-		"/oauth2/introspect"))
+		"/api/v1/auth/email/resend"))
 	health.RegisterRoutes(r, pool, version)
 	require := func(resource, action string) func(http.Handler) http.Handler {
 		return rbac.RequirePermission(rbacRepo, resource, action)
@@ -131,6 +166,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 	brokerSvc := broker.NewService(brokerRepo, authSvc, auditRepo, cfg.OIDC.Issuer)
 	broker.RegisterRoutes(r, brokerSvc, protected, require)
 	startCleanup(ctx, pool, logger)
+	go ldap.RunSync(ctx, logger, ldapRepo, ldapClient)
 	registerSPA(r, logger)
 	oidc.RegisterRoutes(r, oidcSvc, userRepo, oauthRepo)
 	return &App{pool: pool, router: r}, nil

@@ -79,10 +79,10 @@ func (r *PostgresRepository) createPending(ctx context.Context, tx pgx.Tx, u Use
 }
 
 func (r *PostgresRepository) UpsertLDAP(ctx context.Context, u User) (User, error) {
-	if u.LDAPProviderID == nil || u.LDAPDN == nil || *u.LDAPDN == "" {
-		return User{}, errors.New("ldap provider and immutable dn are required")
+	if u.LDAPProviderID == nil || u.LDAPDN == nil || *u.LDAPDN == "" || u.LDAPObjectID == "" {
+		return User{}, errors.New("требуются провайдер LDAP, DN и идентификатор объекта")
 	}
-	row := r.pool.QueryRow(ctx, `INSERT INTO users(username,email,password_hash,status,source,ldap_provider_id,ldap_dn) VALUES($1,$2,NULL,$3,'ldap',$4,$5) ON CONFLICT (ldap_provider_id, lower(ldap_dn)) WHERE source='ldap' DO UPDATE SET username=EXCLUDED.username,email=EXCLUDED.email,updated_at=now() RETURNING `+userCols, u.Username, u.Email, u.Status, u.LDAPProviderID, u.LDAPDN)
+	row := r.pool.QueryRow(ctx, `INSERT INTO users(username,email,password_hash,status,source,ldap_provider_id,ldap_dn,ldap_object_id) VALUES($1,$2,NULL,$3,'ldap',$4,$5,$6) ON CONFLICT (ldap_provider_id, ldap_object_id) WHERE source='ldap' DO UPDATE SET username=EXCLUDED.username,email=EXCLUDED.email,ldap_dn=EXCLUDED.ldap_dn,updated_at=clock_timestamp() RETURNING `+userCols, u.Username, u.Email, u.Status, u.LDAPProviderID, u.LDAPDN, u.LDAPObjectID)
 	return scanUser(row)
 }
 func (r *PostgresRepository) FindByID(ctx context.Context, id uuid.UUID) (User, error) {

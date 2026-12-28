@@ -45,7 +45,11 @@ func (r *PostgresSessionRepository) Create(ctx context.Context, s Session) (Sess
 			return s, storage.ErrNotFound
 		}
 	}
-	row := tx.QueryRow(ctx, `INSERT INTO sessions(user_id,token_hash,ip,user_agent,expires_at,auth_time) VALUES($1,$2,$3,$4,$5,clock_timestamp()) RETURNING id,user_id,token_hash,ip,user_agent,expires_at,revoked_at,auth_time`, s.UserID, s.TokenHash, s.IP, s.UserAgent, s.ExpiresAt)
+	s.MFAVersion = nil
+	if s.MFALoginHash != "" {
+		s.MFAVersion = &version
+	}
+	row := tx.QueryRow(ctx, `INSERT INTO sessions(user_id,token_hash,ip,user_agent,expires_at,auth_time,mfa_version) VALUES($1,$2,$3,$4,$5,clock_timestamp(),$6) RETURNING id,user_id,token_hash,ip,user_agent,expires_at,revoked_at,auth_time`, s.UserID, s.TokenHash, s.IP, s.UserAgent, s.ExpiresAt, s.MFAVersion)
 	if err := row.Scan(&s.ID, &s.UserID, &s.TokenHash, &s.IP, &s.UserAgent, &s.ExpiresAt, &s.RevokedAt, &s.AuthTime); err != nil {
 		return s, err
 	}
@@ -56,7 +60,7 @@ func (r *PostgresSessionRepository) Create(ctx context.Context, s Session) (Sess
 }
 func (r *PostgresSessionRepository) FindByTokenHash(ctx context.Context, hash string) (Session, error) {
 	var s Session
-	err := r.pool.QueryRow(ctx, `SELECT id,user_id,token_hash,ip,user_agent,expires_at,revoked_at,auth_time FROM sessions WHERE token_hash=$1`, hash).Scan(&s.ID, &s.UserID, &s.TokenHash, &s.IP, &s.UserAgent, &s.ExpiresAt, &s.RevokedAt, &s.AuthTime)
+	err := r.pool.QueryRow(ctx, `SELECT id,user_id,token_hash,ip,user_agent,expires_at,revoked_at,auth_time,mfa_version FROM sessions WHERE token_hash=$1`, hash).Scan(&s.ID, &s.UserID, &s.TokenHash, &s.IP, &s.UserAgent, &s.ExpiresAt, &s.RevokedAt, &s.AuthTime, &s.MFAVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, storage.ErrNotFound
 	}

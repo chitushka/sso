@@ -146,8 +146,8 @@ func (p2Limiter) Allow(context.Context, string) (bool, error) { return true, nil
 
 type p2Passwords struct{}
 
-func (p2Passwords) Hash(string) (string, error)         { return "unused", nil }
-func (p2Passwords) Verify(string, string) (bool, error) { return false, nil }
+func (p2Passwords) Hash(context.Context, string) (string, error)         { return "unused", nil }
+func (p2Passwords) Verify(context.Context, string, string) (bool, error) { return false, nil }
 
 type p2Audit struct{}
 

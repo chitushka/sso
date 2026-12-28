@@ -102,8 +102,11 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (LoginResult, error)
 		if u.PasswordHash == nil {
 			return LoginResult{}, ErrInvalidCredentials
 		}
-		ok, verr := s.passwords.Verify(in.Password, *u.PasswordHash)
-		if verr != nil || !ok {
+		ok, verr := s.passwords.Verify(ctx, in.Password, *u.PasswordHash)
+		if verr != nil {
+			return LoginResult{}, ErrLoginLimiterUnavailable
+		}
+		if !ok {
 			return LoginResult{}, s.registerFailure(ctx, in)
 		}
 		return s.finishLogin(ctx, u, in)

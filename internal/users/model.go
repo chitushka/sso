@@ -62,6 +62,7 @@ type User struct {
 	MFALastUsedCounter int64      `json:"-"`
 	LDAPProviderID     *uuid.UUID `json:"ldap_provider_id,omitempty"`
 	LDAPDN             *string    `json:"ldap_dn,omitempty"`
+	LDAPObjectID       string     `json:"-"`
 	// TokensInvalidBefore invalidates every access token issued at or before it.
 	TokensInvalidBefore *time.Time `json:"-"`
 	// AuthVersion связывает незавершённый вход с текущими учётными данными.

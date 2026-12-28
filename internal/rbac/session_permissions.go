@@ -23,6 +23,10 @@ func RegisterSessionPermissions(r chi.Router, repo SessionPermissionReader, prot
 			httpx.Error(w, 401, "invalid session")
 			return
 		}
+		if !auth.IdentityFromContext(r.Context()).MFAVerified {
+			httpx.JSON(w, 200, []string{})
+			return
+		}
 		out, err := repo.EffectivePermissions(r.Context(), id)
 		if err != nil {
 			httpx.Error(w, 503, "permissions unavailable")

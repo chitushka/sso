@@ -823,7 +823,7 @@ func TestEndToEnd(t *testing.T) {
 	userRepo := users.NewPostgresRepository(pool)
 	if _, err = userRepo.UpsertLDAP(context.Background(), users.User{
 		Username: "admin", Email: "attacker@example.org", Status: users.StatusActive,
-		Source: users.SourceLDAP, LDAPProviderID: &providerID, LDAPDN: &dn,
+		Source: users.SourceLDAP, LDAPProviderID: &providerID, LDAPDN: &dn, LDAPObjectID: "uuid:" + uuid.NewString(),
 	}); err == nil {
 		t.Fatal("LDAP username collision captured the local admin")
 	}
@@ -853,7 +853,7 @@ func TestEndToEnd(t *testing.T) {
 	if resp := doJSON(t, "POST", "/api/v1/auth/login", "", map[string]string{"username": "admin", "password": "wrong"}, nil); resp.StatusCode != 401 {
 		t.Fatalf("wrong password must 401, got %d", resp.StatusCode)
 	}
-	if resp := doJSON(t, "GET", "/metrics", admin.credential(), nil, nil); resp.StatusCode != http.StatusOK {
+	if resp := doJSON(t, "GET", "/metrics", admin.credential(), nil, nil); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("admin metrics request failed: %d", resp.StatusCode)
 	}
 	var enrollment struct {
@@ -871,6 +871,28 @@ func TestEndToEnd(t *testing.T) {
 	assertNoStore(t, activateResp)
 	if activateResp.StatusCode != http.StatusOK || len(activation.RecoveryCodes) == 0 {
 		t.Fatalf("mfa activate: %d %+v", activateResp.StatusCode, activation)
+	}
+	if resp := doJSON(t, "GET", "/metrics", admin.credential(), nil, nil); resp.StatusCode != 403 {
+		t.Fatal("Старая сессия получила права после настройки MFA")
+	}
+	var challenge struct {
+		Token string `json:"mfa_token"`
+	}
+	doJSON(t, "POST", "/api/v1/auth/login", "", map[string]string{"username": "admin", "password": "SuperSecret123!"}, &challenge)
+	verified := doJSON(t, "POST", "/api/v1/auth/mfa/verify", "", map[string]string{"mfa_token": challenge.Token, "code": activation.RecoveryCodes[0]}, &admin)
+	if verified.StatusCode != 200 {
+		t.Fatalf("MFA: %d", verified.StatusCode)
+	}
+	for _, cookie := range verified.Cookies() {
+		switch cookie.Name {
+		case "sso_session":
+			admin.SessionToken = cookie.Value
+		case "sso_csrf":
+			admin.CSRFToken = cookie.Value
+		}
+	}
+	if resp := doJSON(t, "GET", "/metrics", admin.credential(), nil, nil); resp.StatusCode != 200 {
+		t.Fatalf("Проверка прав после MFA: %d", resp.StatusCode)
 	}
 	administrativeCRUDEndToEnd(t, admin.credential())
 
@@ -1239,6 +1261,7 @@ func TestEndToEnd(t *testing.T) {
 	if _, err := pool.Exec(context.Background(), `INSERT INTO identity_providers(code,name,type,client_id,client_secret,authorize_url,token_url,userinfo_url,enabled) VALUES('rotation-test','Rotation Test','oidc','rotation-client',$1,'https://idp.example/authorize','https://idp.example/token','https://idp.example/userinfo',true)`, brokerCiphertext); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("SharedGateway", sharedGateway)
 	server.Close()
 	newEncryptor := secrets.NewAESGCM("integration-test-new-enc-key-32chars!")
 	if err := secrets.RotateDatabaseKey(context.Background(), pool, oldEncryptor, newEncryptor); err != nil {

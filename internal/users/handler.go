@@ -47,6 +47,10 @@ func RegisterRoutes(r chi.Router, svc *Service, protectedAuth func(http.Handler)
 				return
 			}
 			u, err := svc.Get(r.Context(), id)
+			if err != nil && !errors.Is(err, storage.ErrNotFound) {
+				httpx.Error(w, 503, "temporarily unavailable")
+				return
+			}
 			if err != nil {
 				httpx.Error(w, 404, "user not found")
 				return

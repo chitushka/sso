@@ -23,7 +23,10 @@ func startCleanup(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) 
 	}
 	run := func() {
 		for _, q := range statements {
-			if _, err := pool.Exec(ctx, q); err != nil {
+			op, cancel := context.WithTimeout(ctx, 10*time.Second)
+			_, err := pool.Exec(op, q)
+			cancel()
+			if err != nil {
 				logger.Warn("cleanup statement failed", "error", err)
 			}
 		}

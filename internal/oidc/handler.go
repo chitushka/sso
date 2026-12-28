@@ -2,6 +2,8 @@ package oidc
 
 import (
 	"context"
+	"errors"
+	"github.com/chitushka/sso/internal/storage"
 	"net/http"
 	"strings"
 
@@ -38,6 +40,10 @@ func RegisterRoutes(r chi.Router, svc *Service, userRepo users.Repository, clien
 			return
 		}
 		claims, err := svc.VerifyUserInfoAccessToken(r.Context(), raw)
+		if errors.Is(err, storage.ErrUnavailable) {
+			httpx.Error(w, 503, "temporarily unavailable")
+			return
+		}
 		if err != nil {
 			unauthorized()
 			return
@@ -48,11 +54,19 @@ func RegisterRoutes(r chi.Router, svc *Service, userRepo users.Repository, clien
 			return
 		}
 		u, err := userRepo.FindByID(r.Context(), id)
+		if err != nil && !errors.Is(err, storage.ErrNotFound) {
+			httpx.Error(w, 503, "temporarily unavailable")
+			return
+		}
 		if err != nil || u.Status != users.StatusActive || (u.TokensInvalidBefore != nil && !claims.IssuedAt.After(*u.TokensInvalidBefore)) {
 			unauthorized()
 			return
 		}
 		client, err := clients.FindClientByClientID(r.Context(), claims.ClientID)
+		if err != nil && !errors.Is(err, storage.ErrNotFound) {
+			httpx.Error(w, 503, "temporarily unavailable")
+			return
+		}
 		if err != nil || !client.Enabled || client.ID.String() != claims.ClientInstanceID {
 			unauthorized()
 			return

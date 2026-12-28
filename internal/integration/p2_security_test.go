@@ -237,7 +237,7 @@ func TestP2OnlyOneLDAPProviderCanBeEnabled(t *testing.T) {
 }
 
 func TestP2EffectivePermissionsIncludeGroupRoles(t *testing.T) {
-	f := newLoginFixture(t, false)
+	f := newLoginFixture(t, true)
 	ctx := context.Background()
 	repo := rbac.NewPostgresRepository(f.pool)
 	role, err := repo.CreateRole(ctx, rbac.Role{Code: "p2-" + uuid.NewString(), Name: "Только пользователи"})
@@ -262,6 +262,10 @@ func TestP2EffectivePermissionsIncludeGroupRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	login := f.login(t)
+	login, err = f.service.CompleteMFALogin(ctx, login.MFAToken, "recovery-one", auth.LoginInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	r := chi.NewRouter()
 	rbac.RegisterSessionPermissions(r, repo, auth.ProtectedAuth(f.sessions, f.users))
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/permissions", nil)

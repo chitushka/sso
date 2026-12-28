@@ -323,6 +323,7 @@ CREATE TABLE public.roles (
 );
 
 CREATE TABLE public.sessions (
+    mfa_version bigint,
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     user_id uuid NOT NULL,
     token_hash text NOT NULL,
@@ -364,6 +365,10 @@ CREATE TABLE public.users (
     source text DEFAULT 'local'::text NOT NULL,
     ldap_provider_id uuid,
     ldap_dn text,
+    ldap_object_id text,
+    ldap_checked_at timestamptz,
+    ldap_synced_at timestamptz,
+    CONSTRAINT ldap_object_required CHECK ((source='ldap') = (ldap_object_id IS NOT NULL AND ldap_object_id <> '')),
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     last_login_at timestamp with time zone,
@@ -541,7 +546,9 @@ CREATE UNIQUE INDEX uq_oidc_signing_keys_active ON public.oidc_signing_keys USIN
 
 CREATE UNIQUE INDEX uq_users_email_normalized ON public.users USING btree (lower(email)) WHERE ((email <> ''::text) AND (status <> 'deleted'::text));
 
-CREATE UNIQUE INDEX users_ldap_identity_unique ON public.users USING btree (ldap_provider_id, lower(ldap_dn)) WHERE (source = 'ldap'::text);
+CREATE UNIQUE INDEX users_ldap_identity_unique ON public.users (ldap_provider_id, ldap_object_id) WHERE source='ldap';
+CREATE INDEX users_ldap_sync ON public.users (ldap_provider_id, ldap_checked_at NULLS FIRST, id) WHERE source='ldap' AND status='active';
+CREATE INDEX users_ldap_lag ON public.users (ldap_provider_id, ldap_synced_at NULLS FIRST, created_at) WHERE source='ldap' AND status='active';
 
 CREATE TRIGGER advance_auth_version BEFORE UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION public.advance_auth_version();
 

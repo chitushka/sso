@@ -213,7 +213,7 @@ func (s *Service) verifyAccessToken(ctx context.Context, raw, audience, headerTy
 	}
 	keys, err := s.keys.PublicKeys(ctx)
 	if err != nil {
-		return nil, err
+		return nil, storage.ErrUnavailable
 	}
 	claims := &auth.Claims{}
 	token, err := jwt.ParseWithClaims(raw, claims, func(token *jwt.Token) (any, error) {

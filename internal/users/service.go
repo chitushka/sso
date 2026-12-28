@@ -16,7 +16,7 @@ import (
 )
 
 type PasswordHasher interface {
-	Hash(password string) (string, error)
+	Hash(ctx context.Context, password string) (string, error)
 }
 type ActivationMailer interface {
 	Send(ctx context.Context, to, subject, body string) error
@@ -73,7 +73,7 @@ func (s *Service) Create(ctx context.Context, in CreateUserInput, ip, ua string)
 	if in.Status == "" {
 		in.Status = StatusActive
 	}
-	h, err := s.passwords.Hash(in.Password)
+	h, err := s.passwords.Hash(ctx, in.Password)
 	if err != nil {
 		return User{}, err
 	}

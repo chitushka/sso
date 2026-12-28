@@ -2,6 +2,8 @@ package middleware
 
 import (
 	"fmt"
+	"github.com/chitushka/sso/internal/auth"
+	"github.com/chitushka/sso/internal/ldap"
 	"net/http"
 	"strings"
 	"sync"
@@ -58,6 +60,10 @@ func (m *Metrics) Handler(next http.Handler) http.Handler {
 func (m *Metrics) Expose(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 	var b strings.Builder
+	busy, waiting, denied, micros := auth.HashStats()
+	failures, last, lag := ldap.SyncStats()
+	fmt.Fprintf(&b, "sso_ldap_sync_errors_total %d\nsso_ldap_sync_last_success_timestamp_seconds %d\nsso_ldap_sync_oldest_seconds %d\n", failures, last, lag)
+	fmt.Fprintf(&b, "sso_argon2_busy %d\nsso_argon2_waiting %d\nsso_argon2_denied_total %d\nsso_argon2_wait_seconds_total %f\n", busy, waiting, denied, float64(micros)/1e6)
 	b.WriteString("# TYPE sso_http_requests_total counter\n")
 	m.requests.Range(func(k, v any) bool {
 		parts := strings.SplitN(k.(string), " ", 3)

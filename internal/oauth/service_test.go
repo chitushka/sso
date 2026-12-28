@@ -284,8 +284,8 @@ func (fakeAudit) Write(_ context.Context, _ audit.Event) error { return nil }
 
 type fakeHasher struct{}
 
-func (fakeHasher) Hash(p string) (string, error) { return "hash:" + p, nil }
-func (fakeHasher) Verify(p, h string) (bool, error) {
+func (fakeHasher) Hash(ctx context.Context, p string) (string, error) { return "hash:" + p, nil }
+func (fakeHasher) Verify(ctx context.Context, p, h string) (bool, error) {
 	return h == "hash:"+p, nil
 }
 

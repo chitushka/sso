@@ -1,17 +1,22 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"golang.org/x/crypto/argon2"
+	"runtime"
 	"strings"
+	"sync/atomic"
+	"time"
 )
 
 type PasswordHasher interface {
-	Hash(password string) (string, error)
-	Verify(password, hash string) (bool, error)
+	Hash(ctx context.Context, password string) (string, error)
+	Verify(ctx context.Context, password, hash string) (bool, error)
 }
 type Argon2idHasher struct {
 	memory      uint32
@@ -24,7 +29,45 @@ type Argon2idHasher struct {
 func NewArgon2idHasher() *Argon2idHasher {
 	return &Argon2idHasher{memory: 64 * 1024, iterations: 3, parallelism: 2, saltLen: 16, keyLen: 32}
 }
-func (h *Argon2idHasher) Hash(password string) (string, error) {
+
+var ErrHashBusy = errors.New("очередь хеширования заполнена")
+var hashSlots = make(chan struct{}, min(2, max(1, runtime.GOMAXPROCS(0)/2)))
+var hashQueue = make(chan struct{}, 8)
+var hashDenied, hashWait atomic.Uint64
+
+func HashStats() (int, int, uint64, uint64) {
+	return len(hashSlots), len(hashQueue), hashDenied.Load(), hashWait.Load()
+}
+func reserveHash(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case hashQueue <- struct{}{}:
+	default:
+		hashDenied.Add(1)
+		return ErrHashBusy
+	}
+	start := time.Now()
+	defer func() { <-hashQueue; hashWait.Add(uint64(time.Since(start).Microseconds())) }()
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	select {
+	case hashSlots <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		hashDenied.Add(1)
+		return ErrHashBusy
+	}
+}
+
+func (h *Argon2idHasher) Hash(ctx context.Context, password string) (string, error) {
+	if err := reserveHash(ctx); err != nil {
+		return "", err
+	}
+	defer func() { <-hashSlots }()
 	salt := make([]byte, h.saltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
@@ -32,7 +75,11 @@ func (h *Argon2idHasher) Hash(password string) (string, error) {
 	key := argon2.IDKey([]byte(password), salt, h.iterations, h.memory, h.parallelism, h.keyLen)
 	return fmt.Sprintf("$argon2id$v=19$m=%d,t=%d,p=%d$%s$%s", h.memory, h.iterations, h.parallelism, base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key)), nil
 }
-func (h *Argon2idHasher) Verify(password, encoded string) (bool, error) {
+func (h *Argon2idHasher) Verify(ctx context.Context, password, encoded string) (bool, error) {
+	if err := reserveHash(ctx); err != nil {
+		return false, err
+	}
+	defer func() { <-hashSlots }()
 	parts := strings.Split(encoded, "$")
 	if len(parts) != 6 {
 		return false, fmt.Errorf("invalid hash")

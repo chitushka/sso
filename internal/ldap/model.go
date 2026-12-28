@@ -24,6 +24,7 @@ type Provider struct {
 	UpdatedAt         time.Time `json:"updated_at"`
 }
 type Identity struct {
+	ObjectID   string
 	Username   string
 	Email      string
 	DN         string

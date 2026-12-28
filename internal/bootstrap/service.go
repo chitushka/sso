@@ -10,7 +10,7 @@ import (
 )
 
 type PasswordHasher interface {
-	Hash(password string) (string, error)
+	Hash(ctx context.Context, password string) (string, error)
 }
 
 // Repository создаёт первого администратора вместе с ролью одной транзакцией.
@@ -58,7 +58,7 @@ func (s *Service) CreateAdmin(ctx context.Context, in CreateAdminInput, ip, ua s
 	if err := users.ValidatePassword(in.Password); err != nil {
 		return users.User{}, err
 	}
-	h, err := s.passwords.Hash(in.Password)
+	h, err := s.passwords.Hash(ctx, in.Password)
 	if err != nil {
 		return users.User{}, err
 	}

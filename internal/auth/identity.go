@@ -5,10 +5,11 @@ import "context"
 // Identity представляет пользователя действующей browser-сессии.
 // Контракт административных обработчиков не содержит JWT claims.
 type Identity struct {
-	UserID   string
-	Username string
-	Email    string
-	Source   string
+	MFAVerified bool
+	UserID      string
+	Username    string
+	Email       string
+	Source      string
 }
 type identityKey struct{}
 

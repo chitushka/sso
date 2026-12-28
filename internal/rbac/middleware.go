@@ -19,6 +19,10 @@ func RequirePermission(repo Repository, resource, action string) func(http.Handl
 				return
 			}
 			userID, err := uuid.Parse(claims.UserID)
+			if !claims.MFAVerified {
+				httpx.Error(w, http.StatusForbidden, "mfa_required")
+				return
+			}
 			if err != nil {
 				httpx.Error(w, http.StatusUnauthorized, "invalid user id")
 				return

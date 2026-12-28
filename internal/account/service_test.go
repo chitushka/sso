@@ -86,8 +86,10 @@ func (r *accountCredentials) ResetPassword(_ context.Context, _ string, password
 
 type accountHasher struct{}
 
-func (accountHasher) Hash(password string) (string, error) { return "hash:" + password, nil }
-func (accountHasher) Verify(string, string) (bool, error)  { return true, nil }
+func (accountHasher) Hash(ctx context.Context, password string) (string, error) {
+	return "hash:" + password, nil
+}
+func (accountHasher) Verify(context.Context, string, string) (bool, error) { return true, nil }
 
 type accountAudit struct{}
 

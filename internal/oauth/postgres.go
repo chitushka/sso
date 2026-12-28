@@ -48,7 +48,7 @@ func (r *PostgresRepository) CreateClient(ctx context.Context, c Client) (Client
 		if err != nil {
 			return c, "", err
 		}
-		h, err := r.hasher.Hash(s)
+		h, err := r.hasher.Hash(ctx, s)
 		if err != nil {
 			return c, "", err
 		}
@@ -89,7 +89,7 @@ func (r *PostgresRepository) RotateClientSecret(ctx context.Context, id uuid.UUI
 	if err != nil {
 		return Client{}, "", err
 	}
-	hash, err := r.hasher.Hash(raw)
+	hash, err := r.hasher.Hash(ctx, raw)
 	if err != nil {
 		return Client{}, "", err
 	}

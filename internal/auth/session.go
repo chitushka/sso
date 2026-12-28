@@ -11,15 +11,16 @@ import (
 )
 
 type Session struct {
-	AuthTime  time.Time  `json:"auth_time"`
-	ID        uuid.UUID  `json:"id"`
-	UserID    uuid.UUID  `json:"user_id"`
-	TokenHash string     `json:"-"`
-	IP        string     `json:"ip"`
-	UserAgent string     `json:"user_agent"`
-	ExpiresAt time.Time  `json:"expires_at"`
-	RevokedAt *time.Time `json:"revoked_at,omitempty"`
-	CreatedAt time.Time  `json:"created_at"`
+	MFAVersion *int64     `json:"-"`
+	AuthTime   time.Time  `json:"auth_time"`
+	ID         uuid.UUID  `json:"id"`
+	UserID     uuid.UUID  `json:"user_id"`
+	TokenHash  string     `json:"-"`
+	IP         string     `json:"ip"`
+	UserAgent  string     `json:"user_agent"`
+	ExpiresAt  time.Time  `json:"expires_at"`
+	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
 	// Ожидаемая версия и контекст проверяются при атомарной выдаче сессии.
 	AuthVersion  int64  `json:"-"`
 	MFALoginHash string `json:"-"`

@@ -36,6 +36,7 @@ type BackchannelNotifier interface {
 	SendBackchannelLogout(ctx context.Context, sub, clientID, uri string) error
 }
 type Service struct {
+	clientLimit func(context.Context, string, string) (bool, error)
 	repo        Repository
 	users       users.Repository
 	sessions    auth.SessionRepository
@@ -368,7 +369,7 @@ func (s *Service) Token(ctx context.Context, in TokenInput) (TokenResult, error)
 // clientCredentialsGrant issues a service-account token: sub is the client's
 // internal id, no refresh or ID token.
 func (s *Service) clientCredentialsGrant(ctx context.Context, in TokenInput) (TokenResult, error) {
-	c, err := s.authenticateClient(ctx, in.ClientID, in.ClientSecret)
+	c, err := s.authenticateClient(ctx, in.ClientID, in.ClientSecret, "token")
 	if err != nil {
 		return TokenResult{}, err
 	}
@@ -399,7 +400,14 @@ func (s *Service) clientCredentialsGrant(ctx context.Context, in TokenInput) (To
 	}
 	return TokenResult{AccessToken: access, TokenType: "Bearer", ExpiresIn: int64(time.Until(exp).Seconds()), Scope: in.Scope}, nil
 }
-func (s *Service) authenticateClient(ctx context.Context, clientID, clientSecret string) (Client, error) {
+
+var ErrClientLimit = errors.New("превышен бюджет клиента")
+
+func (s *Service) WithClientLimit(limit func(context.Context, string, string) (bool, error)) *Service {
+	s.clientLimit = limit
+	return s
+}
+func (s *Service) authenticateClient(ctx context.Context, clientID, clientSecret, operation string) (Client, error) {
 	c, err := s.repo.FindClientByClientID(ctx, clientID)
 	if errors.Is(err, storage.ErrNotFound) {
 		return Client{}, ErrInvalidClient
@@ -414,15 +422,27 @@ func (s *Service) authenticateClient(ctx context.Context, clientID, clientSecret
 		if c.ClientSecretHash == nil || clientSecret == "" {
 			return Client{}, ErrInvalidClient
 		}
-		ok, err := s.secrets.Verify(clientSecret, *c.ClientSecretHash)
-		if err != nil || !ok {
+		ok, err := s.secrets.Verify(ctx, clientSecret, *c.ClientSecretHash)
+		if err != nil {
+			return Client{}, err
+		}
+		if !ok {
 			return Client{}, ErrInvalidClient
+		}
+		if s.clientLimit != nil {
+			allowed, err := s.clientLimit(ctx, operation, c.ID.String())
+			if err != nil {
+				return Client{}, storage.ErrUnavailable
+			}
+			if !allowed {
+				return Client{}, ErrClientLimit
+			}
 		}
 	}
 	return c, nil
 }
 func (s *Service) codeGrant(ctx context.Context, in TokenInput) (TokenResult, error) {
-	c, err := s.authenticateClient(ctx, in.ClientID, in.ClientSecret)
+	c, err := s.authenticateClient(ctx, in.ClientID, in.ClientSecret, "token")
 	if err != nil {
 		return TokenResult{}, err
 	}
@@ -458,7 +478,7 @@ func (s *Service) codeGrant(ctx context.Context, in TokenInput) (TokenResult, er
 	return s.issue(ctx, u, c, code.Scope, code.Nonce, code.AuthTime, uuid.New(), in.GrantType, hashCode(in.Code))
 }
 func (s *Service) refreshGrant(ctx context.Context, in TokenInput) (TokenResult, error) {
-	c, err := s.authenticateClient(ctx, in.ClientID, in.ClientSecret)
+	c, err := s.authenticateClient(ctx, in.ClientID, in.ClientSecret, "token")
 	if err != nil {
 		return TokenResult{}, err
 	}
@@ -704,13 +724,16 @@ func (s *Service) DenyAuthorization(ctx context.Context, sessionToken, raw strin
 type RevokeInput struct{ Token, ClientID, ClientSecret string }
 
 // Revoke implements RFC 7009: unknown or foreign tokens are ignored (200),
-// only failed client authentication is an error.
+// Ошибка чтения или фиксации отзыва передаётся вызывающему коду.
 func (s *Service) Revoke(ctx context.Context, in RevokeInput) error {
-	c, err := s.authenticateClient(ctx, in.ClientID, in.ClientSecret)
+	c, err := s.authenticateClient(ctx, in.ClientID, in.ClientSecret, "revoke")
 	if err != nil {
 		return err
 	}
 	rt, err := s.repo.FindRefreshTokenByHash(ctx, hashCode(in.Token))
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return err
+	}
 	if err != nil || rt.ClientID != c.ClientID {
 		return nil
 	}
@@ -725,23 +748,34 @@ type IntrospectInput struct{ Token, ClientID, ClientSecret string }
 
 // Introspect implements RFC 7662 for refresh tokens (stored) and access tokens (JWT).
 func (s *Service) Introspect(ctx context.Context, in IntrospectInput) (map[string]any, error) {
-	c, err := s.authenticateClient(ctx, in.ClientID, in.ClientSecret)
+	c, err := s.authenticateClient(ctx, in.ClientID, in.ClientSecret, "introspect")
 	if err != nil {
 		return nil, err
 	}
 	inactive := map[string]any{"active": false}
-	if rt, err := s.repo.FindRefreshTokenByHash(ctx, hashCode(in.Token)); err == nil {
+	rt, err := s.repo.FindRefreshTokenByHash(ctx, hashCode(in.Token))
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return nil, err
+	}
+	if err == nil {
 		if rt.ClientID != in.ClientID || rt.RevokedAt != nil || rt.RotatedAt != nil || time.Now().After(rt.ExpiresAt) {
 			return inactive, nil
 		}
 		u, err := s.users.FindByID(ctx, rt.UserID)
+		if err != nil && !errors.Is(err, storage.ErrNotFound) {
+			return nil, err
+		}
 		if err != nil || u.Status != users.StatusActive || u.AuthVersion != rt.AuthVersion || validateScope(rt.Scope, c.AllowedScopes) != nil {
 			return inactive, nil
 		}
 		return map[string]any{"active": true, "token_type": "refresh_token", "client_id": rt.ClientID, "sub": rt.UserID.String(), "scope": rt.Scope, "exp": rt.ExpiresAt.Unix(), "iat": rt.CreatedAt.Unix()}, nil
 	}
 	if s.verifier != nil {
-		if claims, err := s.verifier.VerifyOAuthAccessToken(ctx, in.Token, in.ClientID); err == nil {
+		claims, err := s.verifier.VerifyOAuthAccessToken(ctx, in.Token, in.ClientID)
+		if errors.Is(err, storage.ErrUnavailable) {
+			return nil, err
+		}
+		if err == nil {
 			if claims.ClientInstanceID != c.ID.String() || validateScope(claims.Scope, c.AllowedScopes) != nil {
 				return inactive, nil
 			}
@@ -751,6 +785,9 @@ func (s *Service) Introspect(ctx context.Context, in IntrospectInput) (map[strin
 					return inactive, nil
 				}
 				active, invalidBefore, stateErr := s.users.AccessState(ctx, userID)
+				if stateErr != nil && !errors.Is(stateErr, storage.ErrNotFound) {
+					return nil, stateErr
+				}
 				if stateErr != nil || !active || (invalidBefore != nil && (claims.IssuedAt == nil || !claims.IssuedAt.After(*invalidBefore))) {
 					return inactive, nil
 				}

@@ -50,7 +50,7 @@ func newLoginFixture(t *testing.T, withMFA bool) *loginFixture {
 	t.Cleanup(pool.Close)
 	f := &loginFixture{pool: pool, users: users.NewPostgresRepository(pool), sessions: auth.NewPostgresSessionRepository(pool),
 		credentials: account.NewPostgresTokenRepository(pool), hasher: auth.NewArgon2idHasher(), audit: audit.NewPostgresRepository(pool)}
-	hash, err := f.hasher.Hash(loginPassword)
+	hash, err := f.hasher.Hash(ctx, loginPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,8 +202,8 @@ type gatedHasher struct {
 	reached, release chan struct{}
 }
 
-func (h gatedHasher) Verify(password, hash string) (bool, error) {
-	ok, err := h.PasswordHasher.Verify(password, hash)
+func (h gatedHasher) Verify(ctx context.Context, password, hash string) (bool, error) {
+	ok, err := h.PasswordHasher.Verify(ctx, password, hash)
 	close(h.reached)
 	<-h.release
 	return ok, err

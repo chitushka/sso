@@ -92,7 +92,7 @@ func (s *Service) ResetPassword(ctx context.Context, rawToken, newPassword, ip, 
 	if err := users.ValidatePassword(newPassword); err != nil {
 		return err
 	}
-	hash, err := s.passwords.Hash(newPassword)
+	hash, err := s.passwords.Hash(ctx, newPassword)
 	if err != nil {
 		return err
 	}
@@ -120,11 +120,11 @@ func (s *Service) ChangePassword(ctx context.Context, userID uuid.UUID, oldPassw
 	if u.Source != users.SourceLocal || u.PasswordHash == nil {
 		return errors.New("password is managed externally for this account")
 	}
-	ok, err := s.passwords.Verify(oldPassword, *u.PasswordHash)
+	ok, err := s.passwords.Verify(ctx, oldPassword, *u.PasswordHash)
 	if err != nil || !ok {
 		return errors.New("current password is incorrect")
 	}
-	hash, err := s.passwords.Hash(newPassword)
+	hash, err := s.passwords.Hash(ctx, newPassword)
 	if err != nil {
 		return err
 	}

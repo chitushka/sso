@@ -7,7 +7,7 @@ RUN --mount=type=cache,id=sso-npm,target=/root/.npm npm ci --no-audit --no-fund
 COPY web/admin .
 RUN npm run build
 
-FROM golang:1.26.11-alpine AS build
+FROM golang:1.26.12-alpine AS build
 WORKDIR /src
 RUN apk add --no-cache git ca-certificates
 COPY go.mod go.sum* ./

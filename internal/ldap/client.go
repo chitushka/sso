@@ -155,7 +155,7 @@ func (c *Client) Authenticate(ctx context.Context, p Provider, username, passwor
 		return Identity{}, operationError(ctx, err)
 	}
 	filter := strings.ReplaceAll(p.UserFilter, "{username}", ldap.EscapeFilter(username))
-	attrs := []string{p.UsernameAttribute, p.EmailAttribute, "dn"}
+	attrs := append(directoryAttributes(), p.UsernameAttribute, p.EmailAttribute, "dn")
 	if p.GroupAttribute != "" {
 		attrs = append(attrs, p.GroupAttribute)
 	}
@@ -168,6 +168,13 @@ func (c *Client) Authenticate(ctx context.Context, p Provider, username, passwor
 		return Identity{}, ErrInvalidCredentials
 	}
 	e := res.Entries[0]
+	state, err := directoryState(e, p)
+	if err != nil {
+		return Identity{}, err
+	}
+	if state.blocked {
+		return Identity{}, ErrInvalidCredentials
+	}
 	if err := conn.Bind(e.DN, password); err != nil {
 		if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
 			return Identity{}, ErrInvalidCredentials
@@ -179,9 +186,5 @@ func (c *Client) Authenticate(ctx context.Context, p Provider, username, passwor
 	if uname == "" {
 		uname = username
 	}
-	var groups []string
-	if p.GroupAttribute != "" {
-		groups = e.GetAttributeValues(p.GroupAttribute)
-	}
-	return Identity{Username: uname, Email: email, DN: e.DN, ProviderID: p.ID, Groups: groups}, nil
+	return Identity{Username: uname, Email: email, DN: e.DN, ProviderID: p.ID, Groups: state.groups, ObjectID: state.key}, nil
 }

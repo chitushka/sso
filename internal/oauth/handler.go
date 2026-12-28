@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"errors"
+	"github.com/chitushka/sso/internal/auth"
 	"net/http"
 	"net/url"
 
@@ -19,6 +20,11 @@ func oauthError(w http.ResponseWriter, status int, code, description string) {
 // tokenError преобразует ошибки сервиса в коды ошибок token endpoint по RFC 6749.
 func tokenError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, ErrClientLimit):
+		w.Header().Set("Retry-After", "1")
+		oauthError(w, 429, "temporarily_unavailable", "rate limit exceeded")
+	case errors.Is(err, storage.ErrUnavailable), errors.Is(err, auth.ErrHashBusy):
+		oauthError(w, 503, "temporarily_unavailable", "service temporarily unavailable")
 	case errors.Is(err, ErrInvalidClient):
 		w.Header().Set("WWW-Authenticate", `Basic realm="sso"`)
 		oauthError(w, 401, "invalid_client", "client authentication failed")
@@ -309,8 +315,7 @@ func RegisterRoutes(r chi.Router, svc *Service, protectedAuth func(http.Handler)
 		}
 		clientID, clientSecret := clientCredentials(r)
 		if err := svc.Revoke(r.Context(), RevokeInput{Token: r.Form.Get("token"), ClientID: clientID, ClientSecret: clientSecret}); err != nil {
-			w.Header().Set("WWW-Authenticate", `Basic realm="sso"`)
-			oauthError(w, 401, "invalid_client", "client authentication failed")
+			clientOperationError(w, err)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
@@ -324,12 +329,20 @@ func RegisterRoutes(r chi.Router, svc *Service, protectedAuth func(http.Handler)
 		clientID, clientSecret := clientCredentials(r)
 		out, err := svc.Introspect(r.Context(), IntrospectInput{Token: r.Form.Get("token"), ClientID: clientID, ClientSecret: clientSecret})
 		if err != nil {
-			w.Header().Set("WWW-Authenticate", `Basic realm="sso"`)
-			oauthError(w, 401, "invalid_client", "client authentication failed")
+			clientOperationError(w, err)
 			return
 		}
 		httpx.JSON(w, 200, out)
 	})
+}
+
+func clientOperationError(w http.ResponseWriter, err error) {
+	if errors.Is(err, ErrInvalidClient) || errors.Is(err, ErrClientLimit) {
+		tokenError(w, err)
+		return
+	}
+	w.Header().Set("Retry-After", "5")
+	oauthError(w, 503, "temporarily_unavailable", "service temporarily unavailable")
 }
 
 func consentError(w http.ResponseWriter, err error) {

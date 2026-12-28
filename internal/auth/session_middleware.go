@@ -63,6 +63,7 @@ func ProtectedAuth(sessions SessionRepository, userRepo users.Repository) func(h
 				return
 			}
 			identity := &Identity{UserID: u.ID.String(), Username: u.Username, Email: u.Email, Source: u.Source}
+			identity.MFAVerified = u.MFAEnabled && sess.MFAVersion != nil && *sess.MFAVersion == u.AuthVersion
 			ctx := audit.WithRequestContext(r.Context(), u.ID, httpx.ClientIP(r), r.UserAgent())
 			next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, identityKey{}, identity)))
 		})
