@@ -98,6 +98,11 @@ func RegisterRoutes(r chi.Router, svc *Service, userRepo users.Repository, clien
 			out["email"] = u.Email
 			out["email_verified"] = u.EmailVerified
 		}
+		for k := range out {
+			if k != "sub" && claims.Info != nil && !claims.Info[k] {
+				delete(out, k)
+			}
+		}
 		httpx.JSON(w, 200, out)
 	})
 }

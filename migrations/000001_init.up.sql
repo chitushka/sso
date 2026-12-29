@@ -198,6 +198,7 @@ CREATE TABLE public.mfa_recovery_codes (
 );
 
 CREATE TABLE public.oauth_authorization_codes (
+    proof jsonb NOT NULL DEFAULT '{}',
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     code_hash text NOT NULL,
     client_id text NOT NULL,
@@ -216,6 +217,7 @@ CREATE TABLE public.oauth_authorization_codes (
 );
 
 CREATE TABLE public.oauth_authorization_requests (
+    requirements jsonb NOT NULL DEFAULT '{}', started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     client_instance_id uuid NOT NULL,
     request_hash text NOT NULL,
     response_type text NOT NULL,
@@ -292,6 +294,7 @@ CREATE TABLE public.rate_limit_buckets (
 );
 
 CREATE TABLE public.refresh_tokens (
+    proof jsonb NOT NULL DEFAULT '{}',
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     token_hash text NOT NULL,
     family_id uuid NOT NULL,
@@ -765,3 +768,54 @@ $$;
 CREATE TRIGGER protect_identity_source BEFORE UPDATE ON public.identity_providers FOR EACH ROW EXECUTE FUNCTION public.protect_identity_source();
 
 ALTER TABLE public.oauth_authorization_requests ADD CONSTRAINT authorization_request_instance FOREIGN KEY (client_instance_id) REFERENCES public.oauth_clients(id) ON DELETE CASCADE;
+
+CREATE TABLE public.session_clients (
+    sid uuid REFERENCES public.sessions(id) ON DELETE CASCADE,
+    client_uuid uuid REFERENCES public.oauth_clients(id) ON DELETE CASCADE,
+    PRIMARY KEY (sid,client_uuid)
+);
+CREATE INDEX refresh_sid ON public.refresh_tokens ((proof->>'SID')) WHERE revoked_at IS NULL;
+CREATE INDEX code_sid ON public.oauth_authorization_codes ((proof->>'SID')) WHERE used_at IS NULL;
+
+CREATE TABLE public.delivery_jobs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    kind text NOT NULL CHECK (kind IN ('logout','password_reset','email_verify')),
+    user_id uuid NOT NULL,
+    token_id uuid UNIQUE,
+    sid uuid,
+    client_uuid uuid,
+    endpoint text,
+    attempts integer NOT NULL DEFAULT 0,
+    state text NOT NULL DEFAULT 'queued' CHECK (state IN ('queued','running','sent','failed','expired','cancelled')),
+    available_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    expires_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    UNIQUE (sid,client_uuid)
+);
+CREATE INDEX delivery_due ON public.delivery_jobs(available_at) WHERE state IN ('queued','running');
+CREATE INDEX delivery_expiry ON public.delivery_jobs(expires_at);
+
+CREATE FUNCTION public.enqueue_mail() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO public.delivery_jobs(kind,user_id,token_id,expires_at,available_at,attempts,state)
+    VALUES(NEW.purpose,NEW.user_id,NEW.id,NEW.expires_at,clock_timestamp()+interval '1 minute',1,'running');
+    RETURN NEW;
+END $$;
+CREATE TRIGGER enqueue_mail AFTER INSERT ON public.one_time_tokens
+FOR EACH ROW EXECUTE FUNCTION public.enqueue_mail();
+
+CREATE FUNCTION public.logout_session() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE public.refresh_tokens SET revoked_at=clock_timestamp()
+        WHERE proof->>'SID'=NEW.id::text AND revoked_at IS NULL;
+    UPDATE public.oauth_authorization_codes SET used_at=clock_timestamp()
+        WHERE proof->>'SID'=NEW.id::text AND used_at IS NULL;
+    INSERT INTO public.delivery_jobs(kind,user_id,sid,client_uuid,endpoint,expires_at)
+        SELECT 'logout',NEW.user_id,NEW.id,c.id,c.backchannel_logout_uri,clock_timestamp()+interval '24 hours'
+        FROM public.session_clients sc JOIN public.oauth_clients c ON c.id=sc.client_uuid
+        WHERE sc.sid=NEW.id AND c.backchannel_logout_uri<>'';
+    RETURN NEW;
+END $$;
+CREATE TRIGGER logout_session AFTER UPDATE OF revoked_at ON public.sessions
+FOR EACH ROW WHEN (OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL)
+EXECUTE FUNCTION public.logout_session();

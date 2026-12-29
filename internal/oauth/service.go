@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"log/slog"
 	"net/url"
 	"strings"
 	"time"
@@ -28,13 +27,9 @@ type TokenVerifier interface {
 
 // IDTokenVerifier проверяет назначение hint, subject и аудиторию.
 type IDTokenVerifier interface {
-	VerifyIDToken(ctx context.Context, raw string) (sub, clientID string, err error)
+	VerifyIDToken(ctx context.Context, raw string) (sub, clientID, sid string, err error)
 }
 
-// BackchannelNotifier доставляет клиенту уведомление OIDC logout.
-type BackchannelNotifier interface {
-	SendBackchannelLogout(ctx context.Context, sub, clientID, uri string) error
-}
 type Service struct {
 	clientLimit func(context.Context, string, string) (bool, error)
 	repo        Repository
@@ -46,7 +41,6 @@ type Service struct {
 	idTokens    IDTokenIssuer
 	verifier    TokenVerifier
 	idVerifier  IDTokenVerifier
-	backchannel BackchannelNotifier
 	refreshTTL  time.Duration
 }
 
@@ -69,7 +63,6 @@ func (s *Service) WithIDTokenIssuer(i IDTokenIssuer) *Service     { s.idTokens =
 func (s *Service) WithTokenVerifier(v TokenVerifier) *Service     { s.verifier = v; return s }
 func (s *Service) WithRefreshTTL(d time.Duration) *Service        { s.refreshTTL = d; return s }
 func (s *Service) WithIDTokenVerifier(v IDTokenVerifier) *Service { s.idVerifier = v; return s }
-func (s *Service) WithBackchannel(n BackchannelNotifier) *Service { s.backchannel = n; return s }
 
 type CreateClientInput struct {
 	ClientID               string     `json:"client_id"`
@@ -156,7 +149,11 @@ func (s *Service) DeleteClient(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-type AuthorizeInput struct{ ResponseType, ClientID, RedirectURI, Scope, State, CodeChallenge, CodeChallengeMethod, Nonce, SessionToken string }
+type AuthorizeInput struct {
+	Requirements                                                                                               Requirements
+	Started                                                                                                    time.Time
+	ResponseType, ClientID, RedirectURI, Scope, State, CodeChallenge, CodeChallengeMethod, Nonce, SessionToken string
+}
 type AuthorizeResult struct {
 	Redirect string `json:"redirect"`
 	Code     string `json:"code"`
@@ -191,7 +188,10 @@ func (s *Service) authorizationSubject(ctx context.Context, in AuthorizeInput) (
 	if err != nil {
 		return Client{}, uuid.Nil, err
 	}
-	userID, err := s.sessionUser(ctx, in.SessionToken)
+	if in.Requirements.Invalid {
+		return c, uuid.Nil, errRequirements
+	}
+	userID, err := s.checkedSession(ctx, in.SessionToken, in.Requirements, in.Started)
 	if err != nil {
 		return c, uuid.Nil, err
 	}
@@ -212,7 +212,7 @@ func (s *Service) issueAuthorization(ctx context.Context, c Client, userID uuid.
 	if err != nil {
 		return AuthorizeResult{}, err
 	}
-	_, err = s.repo.CreateCode(ctx, AuthorizationCode{ClientInstanceID: c.ID, CodeHash: hash, ClientID: c.ClientID, UserID: userID, SessionHash: auth.HashSessionToken(in.SessionToken), RedirectURI: in.RedirectURI, Scope: in.Scope, CodeChallenge: in.CodeChallenge, CodeChallengeMethod: in.CodeChallengeMethod, Nonce: in.Nonce, ExpiresAt: time.Now().Add(5 * time.Minute)})
+	_, err = s.repo.CreateCode(ctx, AuthorizationCode{Requirements: in.Requirements, Started: in.Started, Proof: auth.Proof{ID: in.Requirements.ID, Info: in.Requirements.Info}, ClientInstanceID: c.ID, CodeHash: hash, ClientID: c.ClientID, UserID: userID, SessionHash: auth.HashSessionToken(in.SessionToken), RedirectURI: in.RedirectURI, Scope: in.Scope, CodeChallenge: in.CodeChallenge, CodeChallengeMethod: in.CodeChallengeMethod, Nonce: in.Nonce, ExpiresAt: time.Now().Add(5 * time.Minute)})
 	if err != nil {
 		return AuthorizeResult{}, err
 	}
@@ -227,13 +227,17 @@ func (s *Service) issueAuthorization(ctx context.Context, c Client, userID uuid.
 }
 
 func authorizationInput(req AuthorizationRequest, sessionToken string) AuthorizeInput {
-	return AuthorizeInput{ResponseType: req.ResponseType, ClientID: req.ClientID, RedirectURI: req.RedirectURI, Scope: req.Scope, State: req.State, CodeChallenge: req.CodeChallenge, CodeChallengeMethod: req.CodeChallengeMethod, Nonce: req.Nonce, SessionToken: sessionToken}
+	return AuthorizeInput{Requirements: req.Requirements, Started: req.Started, ResponseType: req.ResponseType, ClientID: req.ClientID, RedirectURI: req.RedirectURI, Scope: req.Scope, State: req.State, CodeChallenge: req.CodeChallenge, CodeChallengeMethod: req.CodeChallengeMethod, Nonce: req.Nonce, SessionToken: sessionToken}
 }
 
-func interactionRedirect(raw string, err error) string {
+func interactionRedirect(raw string, err error, hint string) string {
 	resume := "/oauth2/authorize?request=" + url.QueryEscape(raw)
 	if errors.Is(err, ErrLoginRequired) {
-		return "/login?continue=" + url.QueryEscape(resume)
+		target := "/login?continue=" + url.QueryEscape(resume)
+		if hint != "" {
+			target += "#login_hint=" + url.QueryEscape(hint)
+		}
+		return target
 	}
 	return "/consent?request=" + url.QueryEscape(raw)
 }
@@ -243,7 +247,7 @@ func (s *Service) saveAuthorizationRequest(ctx context.Context, in AuthorizeInpu
 	if err != nil {
 		return "", err
 	}
-	req := AuthorizationRequest{ClientInstanceID: client.ID, RequestHash: hash, ResponseType: in.ResponseType, ClientID: in.ClientID, RedirectURI: in.RedirectURI, Scope: in.Scope, State: in.State, CodeChallenge: in.CodeChallenge, CodeChallengeMethod: in.CodeChallengeMethod, Nonce: in.Nonce, ExpiresAt: time.Now().Add(10 * time.Minute)}
+	req := AuthorizationRequest{Requirements: in.Requirements, ClientInstanceID: client.ID, RequestHash: hash, ResponseType: in.ResponseType, ClientID: in.ClientID, RedirectURI: in.RedirectURI, Scope: in.Scope, State: in.State, CodeChallenge: in.CodeChallenge, CodeChallengeMethod: in.CodeChallengeMethod, Nonce: in.Nonce, ExpiresAt: time.Now().Add(10 * time.Minute)}
 	if err := s.repo.CreateAuthorizationRequest(ctx, req); err != nil {
 		return "", err
 	}
@@ -260,11 +264,14 @@ func (s *Service) StartAuthorization(ctx context.Context, in AuthorizeInput) (Au
 	if !errors.Is(err, ErrLoginRequired) && !errors.Is(err, ErrConsentRequired) {
 		return AuthorizeResult{}, err
 	}
+	if in.Requirements.Prompt == "none" {
+		return AuthorizeResult{}, err
+	}
 	raw, saveErr := s.saveAuthorizationRequest(ctx, in, c)
 	if saveErr != nil {
 		return AuthorizeResult{}, saveErr
 	}
-	return AuthorizeResult{Redirect: interactionRedirect(raw, err)}, nil
+	return AuthorizeResult{Redirect: interactionRedirect(raw, err, in.Requirements.LoginHint)}, nil
 }
 
 // ResumeAuthorization загружает параметры только из серверного одноразового
@@ -284,7 +291,7 @@ func (s *Service) ResumeAuthorization(ctx context.Context, raw, sessionToken str
 		return AuthorizeResult{}, ErrInvalidClient
 	}
 	if errors.Is(err, ErrLoginRequired) || errors.Is(err, ErrConsentRequired) {
-		return AuthorizeResult{Redirect: interactionRedirect(raw, err)}, nil
+		return AuthorizeResult{Redirect: interactionRedirect(raw, err, in.Requirements.LoginHint)}, nil
 	}
 	if err != nil {
 		return AuthorizeResult{}, err
@@ -297,6 +304,14 @@ func (s *Service) ResumeAuthorization(ctx context.Context, raw, sessionToken str
 
 func authorizationErrorDetails(err error) (string, string) {
 	switch {
+	case errors.Is(err, errRequirements):
+		return "invalid_request", "invalid authentication requirements"
+	case errors.Is(err, ErrLoginRequired):
+		return "login_required", "authentication required"
+	case errors.Is(err, ErrConsentRequired):
+		return "consent_required", "consent required"
+	case errors.Is(err, errACR):
+		return "unmet_authentication_requirements", "authentication requirements not met"
 	case errors.Is(err, ErrInvalidScope):
 		return "invalid_scope", "requested scope is not allowed for this client"
 	case err != nil && err.Error() == "unsupported response_type":
@@ -475,7 +490,7 @@ func (s *Service) codeGrant(ctx context.Context, in TokenInput) (TokenResult, er
 	if u.Status != users.StatusActive || u.AuthVersion != code.AuthVersion {
 		return TokenResult{}, ErrInvalidGrant
 	}
-	return s.issue(ctx, u, c, code.Scope, code.Nonce, code.AuthTime, uuid.New(), in.GrantType, hashCode(in.Code))
+	return s.issue(ctx, u, c, code.Scope, code.Nonce, code.AuthTime, code.Proof, uuid.New(), in.GrantType, hashCode(in.Code))
 }
 func (s *Service) refreshGrant(ctx context.Context, in TokenInput) (TokenResult, error) {
 	c, err := s.authenticateClient(ctx, in.ClientID, in.ClientSecret, "token")
@@ -511,9 +526,10 @@ func (s *Service) refreshGrant(ctx context.Context, in TokenInput) (TokenResult,
 	if u.Status != users.StatusActive || u.AuthVersion != rt.AuthVersion {
 		return TokenResult{}, ErrInvalidGrant
 	}
-	return s.issue(ctx, u, c, rt.Scope, "", rt.AuthTime, rt.FamilyID, in.GrantType, hashCode(in.RefreshToken))
+	return s.issue(ctx, u, c, rt.Scope, "", rt.AuthTime, rt.Proof, rt.FamilyID, in.GrantType, hashCode(in.RefreshToken))
 }
-func (s *Service) issue(ctx context.Context, u users.User, c Client, scope, nonce string, authTime time.Time, family uuid.UUID, grantType, sourceHash string) (TokenResult, error) {
+func (s *Service) issue(ctx context.Context, u users.User, c Client, scope, nonce string, authTime time.Time, proof auth.Proof, family uuid.UUID, grantType, sourceHash string) (TokenResult, error) {
+	ctx = auth.WithProof(ctx, proof)
 	access, exp, err := s.tokens.IssueOAuthAccessToken(ctx, u, c.ClientID, scope, c.ID)
 	if err != nil {
 		return TokenResult{}, err
@@ -532,7 +548,7 @@ func (s *Service) issue(ctx context.Context, u users.User, c Client, scope, nonc
 	// Подпись не удерживает блокировки. Исходный grant потребляется вместе
 	// с записью результата только после окончательной проверки в транзакции.
 	err = s.repo.ExchangeGrant(ctx, GrantExchange{ClientInstanceID: c.ID, GrantType: grantType, SourceHash: sourceHash, ClientSecretHash: c.ClientSecretHash,
-		RefreshToken: RefreshToken{TokenHash: refreshHash, FamilyID: family, UserID: u.ID, ClientID: c.ClientID, AuthVersion: u.AuthVersion, AuthTime: authTime, Scope: scope, ExpiresAt: time.Now().Add(s.refreshTTL)}})
+		RefreshToken: RefreshToken{Proof: proof, TokenHash: refreshHash, FamilyID: family, UserID: u.ID, ClientID: c.ClientID, AuthVersion: u.AuthVersion, AuthTime: authTime, Scope: scope, ExpiresAt: time.Now().Add(s.refreshTTL)}})
 	if err != nil {
 		if errors.Is(err, ErrRefreshReuse) {
 			audit.Telemetry(ctx, s.audit, audit.Event{Action: "refresh_token_reuse_detected", TargetType: "oauth_client", TargetID: c.ClientID})
@@ -550,27 +566,28 @@ type LogoutInput struct{ IDTokenHint, PostLogoutRedirectURI, State, SessionToken
 // and validates post_logout_redirect_uri against the client's registered list.
 func (s *Service) Logout(ctx context.Context, in LogoutInput) (redirect string, err error) {
 	var userID *uuid.UUID
-	var sessionHash string
+	var sessionHash, cookieSID string
 	if in.SessionToken != "" {
 		sessionHash = auth.HashSessionToken(in.SessionToken)
 		if sess, serr := s.sessions.FindByTokenHash(ctx, sessionHash); serr == nil {
 			userID = &sess.UserID
+			cookieSID = sess.ID.String()
 		} else if !errors.Is(serr, storage.ErrNotFound) {
 			return "", serr
 		}
 	}
 	var client *Client
-	var sub string
+	var sid string
 	if in.IDTokenHint != "" {
 		if s.idVerifier == nil {
 			return "", ErrInvalidLogoutHint
 		}
-		tokenSub, clientID, verr := s.idVerifier.VerifyIDToken(ctx, in.IDTokenHint)
+		tokenSub, clientID, hintSID, verr := s.idVerifier.VerifyIDToken(ctx, in.IDTokenHint)
 		if verr != nil {
 			return "", ErrInvalidLogoutHint
 		}
 		uid, perr := uuid.Parse(tokenSub)
-		if perr != nil || (userID != nil && *userID != uid) {
+		if perr != nil || (cookieSID != "" && hintSID != "" && cookieSID != hintSID) || (userID != nil && *userID != uid) {
 			return "", ErrInvalidLogoutHint
 		}
 		c, cerr := s.repo.FindClientByClientID(ctx, clientID)
@@ -583,7 +600,7 @@ func (s *Service) Logout(ctx context.Context, in LogoutInput) (redirect string, 
 		if !c.Enabled {
 			return "", ErrInvalidLogoutHint
 		}
-		sub, userID, client = tokenSub, &uid, &c
+		sid, userID, client = hintSID, &uid, &c
 	}
 	// Ошибочный redirect не должен вызывать частичный выход.
 	if in.PostLogoutRedirectURI != "" {
@@ -602,24 +619,10 @@ func (s *Service) Logout(ctx context.Context, in LogoutInput) (redirect string, 
 		redirect = u.String()
 	}
 	if userID != nil {
-		if err := s.repo.RevokeForLogout(ctx, *userID, sessionHash); err != nil {
+		if err := s.repo.RevokeForLogout(ctx, *userID, sessionHash, sid); err != nil {
 			return "", err
 		}
 		audit.Telemetry(ctx, s.audit, audit.Event{ActorUserID: userID, Action: "logout", TargetType: "user", TargetID: userID.String()})
-		if sub == "" {
-			sub = userID.String()
-		}
-	}
-	if client != nil && client.BackchannelLogoutURI != "" && s.backchannel != nil && sub != "" {
-		notifier, uri, clientID := s.backchannel, client.BackchannelLogoutURI, client.ClientID
-		go func() {
-			nctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if err := notifier.SendBackchannelLogout(nctx, sub, clientID, uri); err != nil {
-				slog.Warn("Не удалось доставить back-channel logout", "client_id", clientID)
-				audit.Telemetry(nctx, s.audit, audit.Event{ActorUserID: userID, Action: "backchannel_logout_failed", TargetType: "oauth_client", TargetID: clientID})
-			}
-		}()
 	}
 	return redirect, nil
 }
@@ -632,6 +635,9 @@ type ConsentInfo struct {
 }
 
 func (s *Service) sessionUser(ctx context.Context, sessionToken string) (uuid.UUID, error) {
+	return s.checkedSession(ctx, sessionToken, Requirements{}, time.Time{})
+}
+func (s *Service) checkedSession(ctx context.Context, sessionToken string, req Requirements, started time.Time) (uuid.UUID, error) {
 	hash := auth.HashSessionToken(sessionToken)
 	sess, err := s.sessions.FindByTokenHash(ctx, hash)
 	if err != nil && !errors.Is(err, storage.ErrNotFound) {
@@ -651,6 +657,9 @@ func (s *Service) sessionUser(ctx context.Context, sessionToken string) (uuid.UU
 	if u.Status != users.StatusActive {
 		_ = s.sessions.RevokeByTokenHash(ctx, hash)
 		return uuid.Nil, ErrLoginRequired
+	}
+	if err := req.check(sess.AuthTime, started, time.Now(), sess.MFAVersion != nil); err != nil {
+		return uuid.Nil, err
 	}
 	return sess.UserID, nil
 }

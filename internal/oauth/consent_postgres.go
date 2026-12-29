@@ -6,6 +6,7 @@ import (
 	"github.com/chitushka/sso/internal/audit"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"time"
 )
 
 // Согласие относится к действующему request и экземпляру клиента. Блокировки
@@ -46,11 +47,16 @@ func (r *PostgresRepository) GrantRequestConsent(ctx context.Context, requestHas
 	if err != nil {
 		return err
 	}
-	err = tx.QueryRow(ctx, `SELECT true FROM sessions WHERE user_id=$1 AND token_hash=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE`, userID, sessionHash).Scan(&active)
+	var at, now time.Time
+	var mfa bool
+	err = tx.QueryRow(ctx, `SELECT auth_time,clock_timestamp(),mfa_version IS NOT NULL FROM sessions WHERE user_id=$1 AND token_hash=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE`, userID, sessionHash).Scan(&at, &now, &mfa)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrLoginRequired
 	}
 	if err != nil {
+		return err
+	}
+	if err := req.Requirements.check(at, req.Started, now, mfa); err != nil {
 		return err
 	}
 	existing := ""

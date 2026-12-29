@@ -9,7 +9,7 @@ import (
 )
 
 // Отзыв сериализуется с обменом grants общей блокировкой пользователя.
-func (r *PostgresRepository) RevokeForLogout(ctx context.Context, userID uuid.UUID, sessionHash string) error {
+func (r *PostgresRepository) RevokeForLogout(ctx context.Context, userID uuid.UUID, sessionHash, sid string) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -24,15 +24,7 @@ func (r *PostgresRepository) RevokeForLogout(ctx context.Context, userID uuid.UU
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE sessions SET revoked_at=clock_timestamp()
-		WHERE user_id=$1 AND token_hash=$2 AND revoked_at IS NULL`, userID, sessionHash); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at=clock_timestamp()
-		WHERE user_id=$1 AND revoked_at IS NULL`, userID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE oauth_authorization_codes SET used_at=clock_timestamp()
-		WHERE user_id=$1 AND used_at IS NULL`, userID); err != nil {
+		WHERE user_id=$1 AND (($3<>'' AND id::text=$3) OR ($3='' AND token_hash=$2)) AND revoked_at IS NULL`, userID, sessionHash, sid); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

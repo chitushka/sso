@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/chitushka/sso/internal/mailer"
 	"strings"
 	"time"
 
@@ -78,13 +79,10 @@ func (s *Service) Create(ctx context.Context, in CreateUserInput, ip, ua string)
 		return User{}, err
 	}
 	u, err := s.createLocal(ctx, in, h)
-	if err != nil && u.ID == uuid.Nil {
+	if err != nil {
 		return User{}, err
 	}
 	audit.Telemetry(ctx, s.audit, audit.Event{Action: "user_created", TargetType: "user", TargetID: u.ID.String(), IP: ip, UserAgent: ua})
-	if err != nil {
-		return u, err
-	}
 	return u, nil
 }
 func (s *Service) createLocal(ctx context.Context, in CreateUserInput, passwordHash string) (User, error) {
@@ -107,7 +105,11 @@ func (s *Service) createPending(ctx context.Context, u User) (User, error) {
 	if err != nil {
 		return User{}, err
 	}
-	return created, s.sendActivation(ctx, created, raw)
+	created.DeliveryStatus = "sent"
+	if err := s.sendActivation(mailer.WithHash(ctx, hash), created, raw); err != nil {
+		created.DeliveryStatus = "queued"
+	}
+	return created, nil
 }
 
 func (s *Service) sendActivation(ctx context.Context, u User, raw string) error {

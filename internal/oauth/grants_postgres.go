@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/chitushka/sso/internal/audit"
+	"reflect"
 	"time"
 
 	"github.com/chitushka/sso/internal/storage"
@@ -11,11 +12,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const codeCols = "id,code_hash,client_id,user_id,redirect_uri,scope,code_challenge,code_challenge_method,nonce,expires_at,created_at,used_at,auth_version,auth_time"
+const codeCols = "id,code_hash,client_id,user_id,redirect_uri,scope,code_challenge,code_challenge_method,nonce,expires_at,created_at,used_at,auth_version,auth_time,proof"
 
 func scanCode(row pgx.Row) (AuthorizationCode, error) {
 	var c AuthorizationCode
-	err := row.Scan(&c.ID, &c.CodeHash, &c.ClientID, &c.UserID, &c.RedirectURI, &c.Scope, &c.CodeChallenge, &c.CodeChallengeMethod, &c.Nonce, &c.ExpiresAt, &c.CreatedAt, &c.UsedAt, &c.AuthVersion, &c.AuthTime)
+	err := row.Scan(&c.ID, &c.CodeHash, &c.ClientID, &c.UserID, &c.RedirectURI, &c.Scope, &c.CodeChallenge, &c.CodeChallengeMethod, &c.Nonce, &c.ExpiresAt, &c.CreatedAt, &c.UsedAt, &c.AuthVersion, &c.AuthTime, &c.Proof)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, storage.ErrNotFound
 	}
@@ -53,16 +54,21 @@ func (r *PostgresRepository) CreateCode(ctx context.Context, c AuthorizationCode
 		return c, err
 	}
 	var sessionID uuid.UUID
-	err = tx.QueryRow(ctx, `SELECT id,auth_time FROM sessions WHERE token_hash=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE`, c.SessionHash, c.UserID).Scan(&sessionID, &c.AuthTime)
+	var now time.Time
+	err = tx.QueryRow(ctx, `SELECT id,auth_time,clock_timestamp(),mfa_version IS NOT NULL FROM sessions WHERE token_hash=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE`, c.SessionHash, c.UserID).Scan(&sessionID, &c.AuthTime, &now, &c.Proof.MFA)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, ErrLoginRequired
 	}
 	if err != nil {
 		return c, err
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO oauth_authorization_codes(code_hash,client_id,user_id,redirect_uri,scope,code_challenge,code_challenge_method,nonce,expires_at,auth_version,auth_time)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,clock_timestamp()+interval '5 minutes',$9,$10) RETURNING id,created_at,expires_at`,
-		c.CodeHash, c.ClientID, c.UserID, c.RedirectURI, c.Scope, c.CodeChallenge, c.CodeChallengeMethod, c.Nonce, c.AuthVersion, c.AuthTime).Scan(&c.ID, &c.CreatedAt, &c.ExpiresAt)
+	if err := c.Requirements.check(c.AuthTime, c.Started, now, c.Proof.MFA); err != nil {
+		return c, err
+	}
+	c.Proof.SID = sessionID.String()
+	err = tx.QueryRow(ctx, `INSERT INTO oauth_authorization_codes(code_hash,client_id,user_id,redirect_uri,scope,code_challenge,code_challenge_method,nonce,expires_at,auth_version,auth_time,proof)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,clock_timestamp()+interval '5 minutes',$9,$10,$11) RETURNING id,created_at,expires_at`,
+		c.CodeHash, c.ClientID, c.UserID, c.RedirectURI, c.Scope, c.CodeChallenge, c.CodeChallengeMethod, c.Nonce, c.AuthVersion, c.AuthTime, c.Proof).Scan(&c.ID, &c.CreatedAt, &c.ExpiresAt)
 	if err != nil {
 		return c, err
 	}
@@ -108,7 +114,7 @@ func (r *PostgresRepository) ExchangeGrant(ctx context.Context, exchange GrantEx
 		if err != nil {
 			return err
 		}
-		if c.UserID != t.UserID || c.ClientID != t.ClientID || c.AuthVersion != t.AuthVersion || c.Scope != t.Scope || c.UsedAt != nil || !c.AuthTime.Equal(t.AuthTime) {
+		if !reflect.DeepEqual(c.Proof, t.Proof) || c.UserID != t.UserID || c.ClientID != t.ClientID || c.AuthVersion != t.AuthVersion || c.Scope != t.Scope || c.UsedAt != nil || !c.AuthTime.Equal(t.AuthTime) {
 			return ErrInvalidGrant
 		}
 		tag, err := tx.Exec(ctx, `UPDATE oauth_authorization_codes SET used_at=clock_timestamp() WHERE id=$1 AND used_at IS NULL AND expires_at>clock_timestamp()`, c.ID)
@@ -126,7 +132,7 @@ func (r *PostgresRepository) ExchangeGrant(ctx context.Context, exchange GrantEx
 		if err != nil {
 			return err
 		}
-		if source.UserID != t.UserID || source.ClientID != t.ClientID || source.AuthVersion != t.AuthVersion || source.Scope != t.Scope || source.FamilyID != t.FamilyID || source.RevokedAt != nil || !source.AuthTime.Equal(t.AuthTime) {
+		if !reflect.DeepEqual(source.Proof, t.Proof) || source.UserID != t.UserID || source.ClientID != t.ClientID || source.AuthVersion != t.AuthVersion || source.Scope != t.Scope || source.FamilyID != t.FamilyID || source.RevokedAt != nil || !source.AuthTime.Equal(t.AuthTime) {
 			return ErrInvalidGrant
 		}
 		var now time.Time
@@ -156,7 +162,12 @@ func (r *PostgresRepository) ExchangeGrant(ctx context.Context, exchange GrantEx
 	default:
 		return ErrInvalidGrant
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO refresh_tokens(token_hash,family_id,user_id,client_id,scope,expires_at,auth_version,auth_time) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, t.TokenHash, t.FamilyID, t.UserID, t.ClientID, t.Scope, t.ExpiresAt, t.AuthVersion, t.AuthTime); err != nil {
+	if t.Proof.SID != "" {
+		if _, err := tx.Exec(ctx, `INSERT INTO session_clients(sid,client_uuid) SELECT $1,id FROM oauth_clients WHERE client_id=$2 ON CONFLICT DO NOTHING`, t.Proof.SID, t.ClientID); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO refresh_tokens(token_hash,family_id,user_id,client_id,scope,expires_at,auth_version,auth_time,proof) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, t.TokenHash, t.FamilyID, t.UserID, t.ClientID, t.Scope, t.ExpiresAt, t.AuthVersion, t.AuthTime, t.Proof); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

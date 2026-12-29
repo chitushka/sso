@@ -132,3 +132,10 @@ func (m *DisabledMailer) Send(_ context.Context, to, subject, _ string) error {
 	m.logger.Warn("smtp disabled, mail not sent", "to", to, "subject", subject)
 	return errors.New("smtp is not configured")
 }
+
+type hashKey struct{}
+
+func WithHash(ctx context.Context, hash string) context.Context {
+	return context.WithValue(ctx, hashKey{}, hash)
+}
+func TokenHash(ctx context.Context) string { h, _ := ctx.Value(hashKey{}).(string); return h }

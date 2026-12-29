@@ -162,7 +162,7 @@ func (s *Service) issueAccessToken(ctx context.Context, u users.User, audience, 
 	}
 	now := time.Now().UTC()
 	expiresAt := now.Add(ttl)
-	claims := auth.Claims{
+	claims := auth.Claims{Info: auth.CurrentProof(ctx).Info,
 		UserID: u.ID.String(), Username: u.Username, Email: u.Email, Source: u.Source,
 		ClientID: clientID, ClientInstanceID: instanceID, Scope: scope, TokenType: tokenType,
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -287,6 +287,24 @@ func (s *Service) IssueIDToken(ctx context.Context, u users.User, clientID, nonc
 			claims["preferred_username"] = u.Username
 		}
 	}
+	proof := auth.CurrentProof(ctx)
+	if proof.SID != "" {
+		claims["sid"] = proof.SID
+	}
+	if proof.MFA {
+		claims["acr"] = "urn:sso:mfa"
+		claims["amr"] = []string{"mfa"}
+	} else {
+		claims["acr"] = "urn:sso:single"
+		if u.Source == users.SourceLocal {
+			claims["amr"] = []string{"pwd"}
+		}
+	}
+	for _, k := range []string{"email", "email_verified", "preferred_username"} {
+		if proof.ID != nil && !proof.ID[k] {
+			delete(claims, k)
+		}
+	}
 	t := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
 	t.Header["kid"] = k.Kid
 	t.Header["typ"] = "JWT"
@@ -296,6 +314,7 @@ func (s *Service) IssueIDToken(ctx context.Context, u users.User, clientID, nonc
 // hintClaims разрешает истёкший exp только в узком сценарии RP logout.
 // Подпись, issuer, nbf и iat проверяет JWT-валидатор; exp и возраст обязательны ниже.
 type hintClaims struct {
+	SID string `json:"sid"`
 	jwt.RegisteredClaims
 	Purpose string         `json:"token_use"`
 	Events  map[string]any `json:"events"`
@@ -303,10 +322,10 @@ type hintClaims struct {
 
 func (c hintClaims) GetExpirationTime() (*jwt.NumericDate, error) { return nil, nil }
 
-func (s *Service) VerifyIDToken(ctx context.Context, raw string) (string, string, error) {
+func (s *Service) VerifyIDToken(ctx context.Context, raw string) (string, string, string, error) {
 	keys, err := s.keys.PublicKeys(ctx)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	claims := &hintClaims{}
 	token, err := jwt.ParseWithClaims(raw, claims, func(t *jwt.Token) (any, error) {
@@ -322,16 +341,16 @@ func (s *Service) VerifyIDToken(ctx context.Context, raw string) (string, string
 		return nil, errors.New("неизвестный ключ hint")
 	}, jwt.WithValidMethods([]string{"RS256"}), jwt.WithIssuer(s.issuer), jwt.WithIssuedAt(), jwt.WithLeeway(30*time.Second))
 	if err != nil || !token.Valid || claims.Purpose != "id" || len(claims.Events) != 0 || claims.Subject == "" || len(claims.Audience) != 1 || claims.Audience[0] == "" || claims.IssuedAt == nil || claims.ExpiresAt == nil {
-		return "", "", errors.New("неверный ID Token hint")
+		return "", "", "", errors.New("неверный ID Token hint")
 	}
 	if time.Since(claims.IssuedAt.Time) > maxLogoutHintAge || !claims.ExpiresAt.After(claims.IssuedAt.Time) {
-		return "", "", errors.New("недопустимое время ID Token hint")
+		return "", "", "", errors.New("недопустимое время ID Token hint")
 	}
-	return claims.Subject, claims.Audience[0], nil
+	return claims.Subject, claims.Audience[0], claims.SID, nil
 }
 
 // IssueLogoutToken builds an OIDC back-channel logout token (RS256).
-func (s *Service) IssueLogoutToken(ctx context.Context, sub, clientID string) (string, error) {
+func (s *Service) IssueLogoutToken(ctx context.Context, sub, clientID, sid string) (string, error) {
 	k, err := s.keys.ActiveKey(ctx)
 	if err != nil {
 		return "", err
@@ -346,8 +365,8 @@ func (s *Service) IssueLogoutToken(ctx context.Context, sub, clientID string) (s
 	}
 	now := time.Now()
 	claims := jwt.MapClaims{
-		"iss":    s.issuer,
-		"sub":    sub,
+		"iss": s.issuer,
+		"sub": sub, "sid": sid,
 		"aud":    clientID,
 		"iat":    now.Unix(),
 		"exp":    now.Add(2 * time.Minute).Unix(),
@@ -362,8 +381,8 @@ func (s *Service) IssueLogoutToken(ctx context.Context, sub, clientID string) (s
 
 // SendBackchannelLogout POSTs a logout_token to the client's registered URI
 // (OIDC Back-Channel Logout 1.0).
-func (s *Service) SendBackchannelLogout(ctx context.Context, sub, clientID, uri string) error {
-	logoutToken, err := s.IssueLogoutToken(ctx, sub, clientID)
+func (s *Service) SendBackchannelLogout(ctx context.Context, sub, clientID, uri, sid string) error {
+	logoutToken, err := s.IssueLogoutToken(ctx, sub, clientID, sid)
 	if err != nil {
 		return err
 	}
@@ -385,7 +404,7 @@ func (s *Service) SendBackchannelLogout(ctx context.Context, sub, clientID, uri 
 }
 
 func (s *Service) Discovery() map[string]any {
-	return map[string]any{"issuer": s.issuer, "authorization_endpoint": s.issuer + "/oauth2/authorize", "token_endpoint": s.issuer + "/oauth2/token", "userinfo_endpoint": s.issuer + "/oauth2/userinfo", "revocation_endpoint": s.issuer + "/oauth2/revoke", "introspection_endpoint": s.issuer + "/oauth2/introspect", "end_session_endpoint": s.issuer + "/oauth2/logout", "jwks_uri": s.issuer + "/.well-known/jwks.json", "response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token", "client_credentials"}, "subject_types_supported": []string{"public"}, "id_token_signing_alg_values_supported": []string{"RS256"}, "scopes_supported": []string{"openid", "profile", "email"}, "claims_supported": []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "email", "preferred_username"}, "backchannel_logout_supported": true}
+	return map[string]any{"issuer": s.issuer, "authorization_endpoint": s.issuer + "/oauth2/authorize", "token_endpoint": s.issuer + "/oauth2/token", "userinfo_endpoint": s.issuer + "/oauth2/userinfo", "revocation_endpoint": s.issuer + "/oauth2/revoke", "introspection_endpoint": s.issuer + "/oauth2/introspect", "end_session_endpoint": s.issuer + "/oauth2/logout", "jwks_uri": s.issuer + "/.well-known/jwks.json", "response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token", "client_credentials"}, "subject_types_supported": []string{"public"}, "id_token_signing_alg_values_supported": []string{"RS256"}, "scopes_supported": []string{"openid", "profile", "email"}, "claims_parameter_supported": true, "backchannel_logout_session_supported": true, "acr_values_supported": []string{"urn:sso:single", "urn:sso:mfa"}, "claims_supported": []string{"sid", "acr", "amr", "source", "email_verified", "sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "email", "preferred_username"}, "backchannel_logout_supported": true}
 }
 func (s *Service) JWKS(ctx context.Context) (map[string]any, error) {
 	ks, err := s.keys.PublicKeys(ctx)

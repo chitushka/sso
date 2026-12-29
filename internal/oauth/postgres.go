@@ -104,11 +104,11 @@ func (r *PostgresRepository) DeleteClient(ctx context.Context, id uuid.UUID) err
 	return err
 }
 
-const refreshCols = "id,token_hash,family_id,user_id,client_id,scope,expires_at,rotated_at,revoked_at,created_at,auth_version,auth_time"
+const refreshCols = "id,token_hash,family_id,user_id,client_id,scope,expires_at,rotated_at,revoked_at,created_at,auth_version,auth_time,proof"
 
 func scanRefreshToken(row pgx.Row) (RefreshToken, error) {
 	var t RefreshToken
-	err := row.Scan(&t.ID, &t.TokenHash, &t.FamilyID, &t.UserID, &t.ClientID, &t.Scope, &t.ExpiresAt, &t.RotatedAt, &t.RevokedAt, &t.CreatedAt, &t.AuthVersion, &t.AuthTime)
+	err := row.Scan(&t.ID, &t.TokenHash, &t.FamilyID, &t.UserID, &t.ClientID, &t.Scope, &t.ExpiresAt, &t.RotatedAt, &t.RevokedAt, &t.CreatedAt, &t.AuthVersion, &t.AuthTime, &t.Proof)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, storage.ErrNotFound
 	}
@@ -141,11 +141,11 @@ func (r *PostgresRepository) GetConsent(ctx context.Context, userID uuid.UUID, c
 	return c, err
 }
 
-const authorizationRequestCols = "request_hash,response_type,client_id,redirect_uri,scope,state,code_challenge,code_challenge_method,nonce,expires_at,client_instance_id"
+const authorizationRequestCols = "request_hash,response_type,client_id,redirect_uri,scope,state,code_challenge,code_challenge_method,nonce,expires_at,client_instance_id,requirements,started_at"
 
 func scanAuthorizationRequest(row pgx.Row) (AuthorizationRequest, error) {
 	var req AuthorizationRequest
-	err := row.Scan(&req.RequestHash, &req.ResponseType, &req.ClientID, &req.RedirectURI, &req.Scope, &req.State, &req.CodeChallenge, &req.CodeChallengeMethod, &req.Nonce, &req.ExpiresAt, &req.ClientInstanceID)
+	err := row.Scan(&req.RequestHash, &req.ResponseType, &req.ClientID, &req.RedirectURI, &req.Scope, &req.State, &req.CodeChallenge, &req.CodeChallengeMethod, &req.Nonce, &req.ExpiresAt, &req.ClientInstanceID, &req.Requirements, &req.Started)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return req, storage.ErrNotFound
 	}
@@ -153,8 +153,8 @@ func scanAuthorizationRequest(row pgx.Row) (AuthorizationRequest, error) {
 }
 
 func (r *PostgresRepository) CreateAuthorizationRequest(ctx context.Context, req AuthorizationRequest) error {
-	_, err := r.pool.Exec(ctx, `INSERT INTO oauth_authorization_requests(request_hash,response_type,client_id,redirect_uri,scope,state,code_challenge,code_challenge_method,nonce,expires_at,client_instance_id)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, req.RequestHash, req.ResponseType, req.ClientID, req.RedirectURI, req.Scope, req.State, req.CodeChallenge, req.CodeChallengeMethod, req.Nonce, req.ExpiresAt, req.ClientInstanceID)
+	_, err := r.pool.Exec(ctx, `INSERT INTO oauth_authorization_requests(request_hash,response_type,client_id,redirect_uri,scope,state,code_challenge,code_challenge_method,nonce,expires_at,client_instance_id,requirements)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, req.RequestHash, req.ResponseType, req.ClientID, req.RedirectURI, req.Scope, req.State, req.CodeChallenge, req.CodeChallengeMethod, req.Nonce, req.ExpiresAt, req.ClientInstanceID, req.Requirements)
 	return err
 }
 

@@ -173,7 +173,7 @@ func RegisterRoutes(r chi.Router, svc *Service, protectedAuth func(http.Handler)
 	r.Get("/oauth2/authorize", func(w http.ResponseWriter, r *http.Request) {
 		httpx.NoStore(w)
 		requestToken := r.URL.Query().Get("request")
-		in := AuthorizeInput{ResponseType: r.URL.Query().Get("response_type"), ClientID: r.URL.Query().Get("client_id"), RedirectURI: r.URL.Query().Get("redirect_uri"), Scope: r.URL.Query().Get("scope"), State: r.URL.Query().Get("state"), CodeChallenge: r.URL.Query().Get("code_challenge"), CodeChallengeMethod: r.URL.Query().Get("code_challenge_method"), Nonce: r.URL.Query().Get("nonce"), SessionToken: sessionCookie(r)}
+		in := AuthorizeInput{Requirements: parseRequirements(r.URL.Query()), ResponseType: r.URL.Query().Get("response_type"), ClientID: r.URL.Query().Get("client_id"), RedirectURI: r.URL.Query().Get("redirect_uri"), Scope: r.URL.Query().Get("scope"), State: r.URL.Query().Get("state"), CodeChallenge: r.URL.Query().Get("code_challenge"), CodeChallengeMethod: r.URL.Query().Get("code_challenge_method"), Nonce: r.URL.Query().Get("nonce"), SessionToken: sessionCookie(r)}
 		var out AuthorizeResult
 		var err error
 		if requestToken != "" {

@@ -84,7 +84,7 @@ func (s *Service) ForgotPassword(ctx context.Context, login, ip, ua string) {
 	}
 	link := fmt.Sprintf("%s/reset-password?token=%s", s.issuer, raw)
 	body := fmt.Sprintf("Здравствуйте, %s!\n\nДля вашей учётной записи запрошен сброс пароля.\nЧтобы задать новый пароль, перейдите по ссылке в течение 1 часа:\n\n%s\n\nЕсли вы не запрашивали сброс пароля, проигнорируйте это письмо.", u.Username, link)
-	_ = s.mail.Send(ctx, u.Email, "Сброс пароля", body)
+	_ = s.mail.Send(mailer.WithHash(ctx, hash), u.Email, "Сброс пароля", body)
 	audit.Telemetry(ctx, s.audit, audit.Event{ActorUserID: &u.ID, Action: "password_reset_requested", TargetType: "user", TargetID: u.ID.String(), IP: ip, UserAgent: ua})
 }
 
@@ -153,7 +153,7 @@ func (s *Service) RequestEmailVerification(ctx context.Context, userID uuid.UUID
 	}
 	link := fmt.Sprintf("%s/verify-email?token=%s", s.issuer, raw)
 	body := fmt.Sprintf("Здравствуйте, %s!\n\nДля подтверждения адреса электронной почты перейдите по ссылке в течение 24 часов:\n\n%s", u.Username, link)
-	return s.mail.Send(ctx, u.Email, "Подтверждение электронной почты", body)
+	return s.mail.Send(mailer.WithHash(ctx, hash), u.Email, "Подтверждение электронной почты", body)
 }
 
 // ResendEmailVerification не раскрывает наличие учётной записи вызывающему.

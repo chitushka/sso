@@ -26,7 +26,7 @@ type fakeRepo struct {
 	requests  map[string]AuthorizationRequest
 }
 
-func (r *fakeRepo) RevokeForLogout(ctx context.Context, userID uuid.UUID, sessionHash string) error {
+func (r *fakeRepo) RevokeForLogout(ctx context.Context, userID uuid.UUID, sessionHash, sid string) error {
 	if r.logoutErr != nil {
 		return r.logoutErr
 	}
@@ -572,11 +572,11 @@ func TestClientCredentialsGrant(t *testing.T) {
 
 type fakeIDVerifier struct{ sub, aud string }
 
-func (f fakeIDVerifier) VerifyIDToken(_ context.Context, raw string) (string, string, error) {
+func (f fakeIDVerifier) VerifyIDToken(_ context.Context, raw string) (string, string, string, error) {
 	if raw != "valid-hint" {
-		return "", "", errors.New("invalid id token")
+		return "", "", "", errors.New("invalid id token")
 	}
-	return f.sub, f.aud, nil
+	return f.sub, f.aud, "", nil
 }
 
 func TestLogoutRevokesSessionAndTokens(t *testing.T) {

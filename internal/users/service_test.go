@@ -87,3 +87,17 @@ func TestUpdateCannotRestoreDeletedUser(t *testing.T) {
 		t.Fatalf("репозиторий вызван для восстановления удалённого пользователя: %d", repo.updateCalls)
 	}
 }
+
+type unavailableMailer struct{}
+
+func (unavailableMailer) Send(context.Context, string, string, string) error {
+	return context.DeadlineExceeded
+}
+func TestPendingCreationSurvivesMailFailure(t *testing.T) {
+	repo := &serviceRepository{}
+	svc := NewService(repo, repo, serviceHasher{}, serviceAudit{}).WithEmailActivation(unavailableMailer{}, "https://sso.example.org")
+	u, err := svc.Create(context.Background(), CreateUserInput{Username: "pending", Email: "user@example.org", Password: "long-enough-password", Status: StatusPending}, "", "")
+	if err != nil || u.DeliveryStatus != "queued" || repo.pendingHash == "" {
+		t.Fatal("ошибка SMTP изменила результат создания", err)
+	}
+}

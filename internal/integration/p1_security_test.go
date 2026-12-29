@@ -72,7 +72,10 @@ func TestP1ResetLinksRevokedWithCredentials(t *testing.T) {
 			f := newLoginFixture(t, false)
 			first, second := resetLink(t, f), resetLink(t, f)
 			if action == "сброс пароля" {
-				if err := f.account.ResetPassword(context.Background(), first, replacementPassword, "", ""); err != nil {
+				if _, err := f.credentials.ResetPassword(context.Background(), account.HashToken(first), "unused-hash"); !errors.Is(err, storage.ErrNotFound) {
+					t.Fatal("предыдущая ссылка доступна после повторного запроса")
+				}
+				if err := f.account.ResetPassword(context.Background(), second, replacementPassword, "", ""); err != nil {
 					t.Fatal(err)
 				}
 			} else {

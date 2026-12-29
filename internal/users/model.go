@@ -46,18 +46,19 @@ const (
 )
 
 type User struct {
-	ID            uuid.UUID         `json:"id"`
-	Username      string            `json:"username"`
-	Email         string            `json:"email"`
-	PasswordHash  *string           `json:"-"`
-	Status        Status            `json:"status"`
-	Source        string            `json:"source"`
-	FirstName     string            `json:"first_name"`
-	LastName      string            `json:"last_name"`
-	Attributes    map[string]string `json:"attributes"`
-	EmailVerified bool              `json:"email_verified"`
-	MFAEnabled    bool              `json:"mfa_enabled"`
-	MFASecret     string            `json:"-"`
+	DeliveryStatus string            `json:"delivery_status,omitempty"`
+	ID             uuid.UUID         `json:"id"`
+	Username       string            `json:"username"`
+	Email          string            `json:"email"`
+	PasswordHash   *string           `json:"-"`
+	Status         Status            `json:"status"`
+	Source         string            `json:"source"`
+	FirstName      string            `json:"first_name"`
+	LastName       string            `json:"last_name"`
+	Attributes     map[string]string `json:"attributes"`
+	EmailVerified  bool              `json:"email_verified"`
+	MFAEnabled     bool              `json:"mfa_enabled"`
+	MFASecret      string            `json:"-"`
 	// MFALastUsedCounter is the last accepted TOTP time-step (replay guard).
 	MFALastUsedCounter int64      `json:"-"`
 	LDAPProviderID     *uuid.UUID `json:"ldap_provider_id,omitempty"`

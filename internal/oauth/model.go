@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"github.com/chitushka/sso/internal/auth"
 	"github.com/google/uuid"
 	"time"
 )
@@ -34,6 +35,7 @@ type UserConsent struct {
 	GrantedAt time.Time `json:"granted_at"`
 }
 type RefreshToken struct {
+	Proof       auth.Proof
 	AuthTime    time.Time
 	ID          uuid.UUID
 	TokenHash   string
@@ -48,6 +50,9 @@ type RefreshToken struct {
 	AuthVersion int64
 }
 type AuthorizationCode struct {
+	Requirements        Requirements
+	Started             time.Time
+	Proof               auth.Proof
 	AuthTime            time.Time
 	ClientInstanceID    uuid.UUID
 	ID                  uuid.UUID
@@ -81,6 +86,8 @@ type GrantExchange struct {
 // Браузеру передаётся только случайный одноразовый идентификатор, а не исходные
 // OAuth-параметры, поэтому их нельзя подменить между входом и согласием.
 type AuthorizationRequest struct {
+	Requirements        Requirements
+	Started             time.Time
 	ClientInstanceID    uuid.UUID
 	RequestHash         string
 	ResponseType        string

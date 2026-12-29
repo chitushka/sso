@@ -32,6 +32,9 @@ func (r *PostgresTokenRepository) CreatePasswordReset(ctx context.Context, owner
 	if err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, `UPDATE one_time_tokens SET used_at=clock_timestamp() WHERE user_id=$1 AND purpose='password_reset' AND used_at IS NULL`, owner.UserID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `INSERT INTO one_time_tokens(user_id,purpose,token_hash,expires_at,email,auth_version)
 		VALUES($1,$2,$3,$4,$5,$6)`, owner.UserID, PurposePasswordReset, tokenHash, expiresAt, owner.Email, owner.AuthVersion); err != nil {
 		return err

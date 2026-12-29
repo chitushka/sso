@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chitushka/sso/internal/auth"
 	"github.com/chitushka/sso/internal/users"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
@@ -33,12 +34,12 @@ func TestIDTokenScopesAndLogoutPurpose(t *testing.T) {
 			if (claims["email"] != nil) != wantEmail || (claims["email_verified"] != nil) != wantEmail || (claims["preferred_username"] != nil) != wantProfile {
 				t.Fatal("ID Token раскрыл claims вне scopes")
 			}
-			if sub, client, err := svc.VerifyIDToken(ctx, raw); err != nil || sub != u.ID.String() || client != "client" {
+			if sub, client, _, err := svc.VerifyIDToken(ctx, raw); err != nil || sub != u.ID.String() || client != "client" {
 				t.Fatal("действующий hint отклонён", err)
 			}
 		})
 	}
-	logout, err := svc.IssueLogoutToken(ctx, u.ID.String(), "client")
+	logout, err := svc.IssueLogoutToken(ctx, u.ID.String(), "client", "sid")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +48,7 @@ func TestIDTokenScopesAndLogoutPurpose(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, raw := range []string{logout, access} {
-		if _, _, err := svc.VerifyIDToken(ctx, raw); err == nil {
+		if _, _, _, err := svc.VerifyIDToken(ctx, raw); err == nil {
 			t.Fatal("подмена назначения hint принята")
 		}
 	}
@@ -91,10 +92,39 @@ func TestIDTokenScopesAndLogoutPurpose(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, _, err = svc.VerifyIDToken(ctx, raw)
+			_, _, _, err = svc.VerifyIDToken(ctx, raw)
 			if (err == nil) != (name == "истёкший допустимый") {
 				t.Fatalf("неверная проверка hint: %v", err)
 			}
 		})
+	}
+}
+
+func TestIndividualClaims(t *testing.T) {
+	proof := auth.Proof{SID: uuid.NewString(), MFA: true, ID: map[string]bool{"email_verified": true}, Info: map[string]bool{"preferred_username": true}}
+	ctx := auth.WithProof(context.Background(), proof)
+	svc := NewService("https://sso.example", &fakeKeyStore{})
+	if err := svc.EnsureActiveKey(ctx); err != nil {
+		t.Fatal(err)
+	}
+	u := users.User{ID: uuid.New(), Username: "login", Email: "a@example.org", EmailVerified: true}
+	raw, err := svc.IssueIDToken(ctx, u, "client", "nonce", "openid profile email", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims := jwt.MapClaims{}
+	if _, _, err := jwt.NewParser().ParseUnverified(raw, claims); err != nil {
+		t.Fatal(err)
+	}
+	if claims["email_verified"] != true || claims["email"] != nil || claims["preferred_username"] != nil || claims["acr"] != "urn:sso:mfa" || claims["sid"] != proof.SID || claims["auth_time"] == nil {
+		t.Fatal("неверный состав ID Token")
+	}
+	access, _, err := svc.IssueOAuthAccessToken(ctx, u, "client", "openid profile email", uuid.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := svc.VerifyUserInfoAccessToken(ctx, access)
+	if err != nil || !c.Info["preferred_username"] || c.Info["email"] {
+		t.Fatal("утрачен выбор UserInfo", err)
 	}
 }

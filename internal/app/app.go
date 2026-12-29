@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"github.com/chitushka/sso/internal/delivery"
 	"log/slog"
 	"net/http"
 	"time"
@@ -83,9 +84,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 	ldapClient := ldap.NewClient().WithTLSRequired(cfg.IsProduction())
 	ldapSvc := ldap.NewService(ldapRepo, ldapClient, auditRepo).WithTLSRequired(cfg.IsProduction())
 	ldapAuth := ldap.NewAuthenticator(ldapRepo, ldapClient, userRepo, auditRepo, rbacRepo)
-	mail := mailer.New(mailer.Config{Host: cfg.SMTP.Host, Port: cfg.SMTP.Port, Username: cfg.SMTP.Username, Password: cfg.SMTP.Password, From: cfg.SMTP.From, StartTLS: cfg.SMTP.StartTLS}, logger)
+	smtp := mailer.New(mailer.Config{Host: cfg.SMTP.Host, Port: cfg.SMTP.Port, Username: cfg.SMTP.Username, Password: cfg.SMTP.Password, From: cfg.SMTP.From, StartTLS: cfg.SMTP.StartTLS}, logger)
 	tokenRepo := account.NewPostgresTokenRepository(pool)
 	recoveryRepo := account.NewPostgresRecoveryCodeRepository(pool)
+	mail := &delivery.Worker{Pool: pool, Mail: smtp, Logout: oidcSvc, Issuer: cfg.OIDC.Issuer}
 	accountSvc := account.NewService(userRepo, tokenRepo, recoveryRepo, passwords, encryptor, mail, auditRepo, cfg.OIDC.Issuer,
 		middleware.NewPostgresTokenBucketLimiter(pool, account.MFASettingsRate, account.MFASettingsBurst))
 	authSvc, err := auth.NewService(userRepo, sessionRepo, auditRepo, passwords, cfg.Token.SessionTTL, auth.LoginSecurity{MFA: accountSvc, Pending: sessionRepo,
@@ -99,7 +101,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 	userSvc := users.NewService(userRepo, userRepo, passwords, auditRepo).WithEmailActivation(mail, cfg.OIDC.Issuer)
 	oauthRepo := oauth.NewPostgresRepository(pool, passwords)
 	oauthSvc := oauth.NewService(oauthRepo, userRepo, sessionRepo, tokens, auditRepo, passwords).WithTokenVerifier(tokens).WithRefreshTTL(cfg.Token.RefreshTTL)
-	oauthSvc.WithIDTokenIssuer(oidcSvc).WithIDTokenVerifier(oidcSvc).WithBackchannel(oidcSvc)
+	oauthSvc.WithIDTokenIssuer(oidcSvc).WithIDTokenVerifier(oidcSvc)
 	localRateLimiter := middleware.NewTokenBucketLimiter(30, 10)
 	sharedRateLimiter := middleware.NewPostgresTokenBucketLimiter(pool, 30, 10)
 	clients := map[string]middleware.RateLimiter{}
@@ -167,6 +169,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 	brokerSvc := broker.NewService(brokerRepo, authSvc, auditRepo, cfg.OIDC.Issuer)
 	broker.RegisterRoutes(r, brokerSvc, protected, require)
 	startCleanup(ctx, pool, logger)
+	go mail.Run(ctx, logger)
 	go ldap.RunSync(ctx, logger, ldapRepo, ldapClient)
 	registerSPA(r, logger)
 	oidc.RegisterRoutes(r, oidcSvc, userRepo, oauthRepo)

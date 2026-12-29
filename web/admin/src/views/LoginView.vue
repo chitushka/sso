@@ -10,7 +10,7 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
-const username = ref('')
+const username = ref(new URLSearchParams(String(route.hash || '').slice(1)).get('login_hint') || '')
 const password = ref('')
 const error = ref('')
 const busy = ref(false)

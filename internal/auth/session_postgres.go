@@ -67,8 +67,33 @@ func (r *PostgresSessionRepository) FindByTokenHash(ctx context.Context, hash st
 	return s, err
 }
 func (r *PostgresSessionRepository) RevokeByTokenHash(ctx context.Context, hash string) error {
-	_, err := r.pool.Exec(ctx, `UPDATE sessions SET revoked_at=now() WHERE token_hash=$1`, hash)
-	return err
+	return r.revoke(ctx, hash, uuid.Nil, uuid.Nil)
+}
+func (r *PostgresSessionRepository) revoke(ctx context.Context, hash string, userID, sessionID uuid.UUID) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var owner uuid.UUID
+	err = tx.QueryRow(ctx, `SELECT id FROM users WHERE id=(SELECT user_id FROM sessions WHERE ($1<>'' AND token_hash=$1) OR (id=$2 AND user_id=$3)) FOR UPDATE`, hash, sessionID, userID).Scan(&owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if hash != "" {
+			return nil
+		}
+		return storage.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `UPDATE sessions SET revoked_at=clock_timestamp() WHERE user_id=$1 AND (($2<>'' AND token_hash=$2) OR id=$3) AND revoked_at IS NULL`, owner, hash, sessionID)
+	if err != nil {
+		return err
+	}
+	if hash == "" && tag.RowsAffected() == 0 {
+		return storage.ErrNotFound
+	}
+	return tx.Commit(ctx)
 }
 func (r *PostgresSessionRepository) RevokeAllByUser(ctx context.Context, userID uuid.UUID) error {
 	// Триггер отзывает все полномочия и контексты входа в той же транзакции.
@@ -96,9 +121,5 @@ func (r *PostgresSessionRepository) ListByUser(ctx context.Context, userID uuid.
 	return out, rows.Err()
 }
 func (r *PostgresSessionRepository) RevokeByID(ctx context.Context, userID, sessionID uuid.UUID) error {
-	tag, err := r.pool.Exec(ctx, `UPDATE sessions SET revoked_at=now() WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL`, sessionID, userID)
-	if err == nil && tag.RowsAffected() == 0 {
-		return storage.ErrNotFound
-	}
-	return err
+	return r.revoke(ctx, "", userID, sessionID)
 }
