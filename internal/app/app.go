@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/chitushka/sso/internal/delivery"
+	"github.com/chitushka/sso/internal/fido"
 	"log/slog"
 	"net/http"
 	"time"
@@ -89,8 +90,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 	tokenRepo := account.NewPostgresTokenRepository(pool)
 	recoveryRepo := account.NewPostgresRecoveryCodeRepository(pool)
 	mail := &delivery.Worker{Pool: pool, Mail: smtp, Logout: oidcSvc, Issuer: cfg.OIDC.Issuer}
+	settingsLimiter := middleware.NewPostgresTokenBucketLimiter(pool, account.MFASettingsRate, account.MFASettingsBurst)
 	accountSvc := account.NewService(userRepo, tokenRepo, recoveryRepo, passwords, encryptor, mail, auditRepo, cfg.OIDC.Issuer,
-		middleware.NewPostgresTokenBucketLimiter(pool, account.MFASettingsRate, account.MFASettingsBurst))
+		settingsLimiter)
 	authSvc, err := auth.NewService(userRepo, sessionRepo, auditRepo, passwords, cfg.Token.SessionTTL, auth.LoginSecurity{MFA: accountSvc, Pending: sessionRepo,
 		PasswordLimiter: middleware.NewPostgresTokenBucketLimiter(pool, auth.PasswordLoginRate, auth.PasswordLoginBurst),
 		MFALimiter:      middleware.NewPostgresTokenBucketLimiter(pool, auth.MFALoginRate, auth.MFALoginBurst)})
@@ -98,6 +100,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 		pool.Close()
 		return nil, err
 	}
+	keys, err := fido.New(cfg.OIDC.Issuer, fido.NewPostgres(pool), sessionRepo)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	authSvc.WithKeys(keys)
 	authSvc.WithLDAP(ldapAuth)
 	userSvc := users.NewService(userRepo, userRepo, passwords, auditRepo).WithEmailActivation(mail, cfg.OIDC.Issuer)
 	oauthRepo := oauth.NewPostgresRepository(pool, passwords)
@@ -140,7 +148,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 		rate, burst int
 		paths       []string
 	}{
-		{600, 100, []string{"/api/v1/auth/login", "/api/v1/auth/mfa/verify"}},
+		{600, 100, []string{"/api/v1/auth/login", "/api/v1/auth/mfa/verify", "/api/v1/auth/key/begin", "/api/v1/auth/key/finish"}},
 		{1200, 120, []string{"/oauth2/token"}},
 		{3600, 240, []string{"/oauth2/introspect"}},
 		{600, 100, []string{"/oauth2/revoke"}},
@@ -160,12 +168,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 	protected := auth.ProtectedAuth(sessionRepo, userRepo)
 	r.With(protected, require("metrics", "read")).Get("/metrics", metrics.Expose)
 	auth.RegisterRoutes(r, authSvc, userRepo, sessionRepo, protected)
+	rbac.RegisterDirectory(r, rbacRepo, protected, require)
 	rbac.RegisterSessionPermissions(r, rbacRepo, protected)
 	users.RegisterRoutes(r, userSvc, protected, require)
 	ldap.RegisterRoutes(r, ldapSvc, protected, require)
 	oauth.RegisterRoutes(r, oauthSvc, protected, require)
 	rbac.RegisterRoutes(r, rbacSvc, protected, rbacRepo)
 	audit.RegisterRoutes(r, auditRepo, protected, require)
+	fido.RegisterRoutes(r, keys, authSvc, settingsLimiter, protected)
 	account.RegisterRoutes(r, accountSvc, authSvc, protected)
 	brokerRepo := broker.NewPostgresRepository(pool, encryptor)
 	brokerSvc := broker.NewService(brokerRepo, authSvc, auditRepo, cfg.OIDC.Issuer)

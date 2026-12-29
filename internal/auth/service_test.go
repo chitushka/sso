@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"github.com/chitushka/sso/internal/page"
 	"testing"
 	"time"
 
@@ -23,7 +24,7 @@ func (m *memUsers) FindByUsername(_ context.Context, username string) (users.Use
 	}
 	return m.u, nil
 }
-func (m *memUsers) List(_ context.Context, _, _ int) ([]users.User, error)        { return nil, nil }
+func (m *memUsers) List(_ context.Context, _ page.Query) ([]users.User, error)    { return nil, nil }
 func (m *memUsers) Update(_ context.Context, u users.User) (users.User, error)    { return u, nil }
 func (m *memUsers) SetMFA(_ context.Context, _ uuid.UUID, _ bool, _ string) error { return nil }
 func (m *memUsers) ConsumeMFACounter(_ context.Context, _ uuid.UUID, _ int64) (bool, error) {

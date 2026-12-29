@@ -1,4 +1,5 @@
 <script setup>
+import SecurityKeys from './SecurityKeys.vue'
 import { onMounted, ref } from 'vue'
 import QRCode from 'qrcode'
 import api, { apiError } from '../api'
@@ -179,6 +180,7 @@ async function disable() {
           </template>
 
           <template v-else>
+            <SecurityKeys />
             <form class="row g-2 mt-1" @submit.prevent="disable">
               <div class="col-auto"><input v-model="disableCode" class="form-control form-control-sm" :placeholder="$t('account.codeHint')" required /></div>
               <div class="col-auto"><button class="btn btn-outline-danger btn-sm">{{ $t('account.disableMFA') }}</button></div>

@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"github.com/chitushka/sso/internal/page"
 	"net/http"
 	"strconv"
 	"time"
@@ -40,13 +41,15 @@ func RegisterRoutes(r chi.Router, reader Reader, protectedAuth func(http.Handler
 				f.To = &t
 			}
 			f.Limit, _ = strconv.Atoi(r.URL.Query().Get("limit"))
-			if f.Limit <= 0 || f.Limit > 200 {
+			if f.Limit <= 0 || f.Limit > 201 {
 				f.Limit = 50
 			}
-			f.Offset, _ = strconv.Atoi(r.URL.Query().Get("offset"))
-			if f.Offset < 0 {
-				f.Offset = 0
+			cursor, ok := page.Parse(r.URL.Query())
+			if !ok || cursor.Offset != 0 {
+				httpx.Error(w, 400, "invalid cursor")
+				return
 			}
+			f.Cursor = cursor
 			out, err := reader.List(r.Context(), f)
 			if err != nil {
 				httpx.Error(w, 500, "failed to list audit events")

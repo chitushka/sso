@@ -2,6 +2,7 @@ package users
 
 import (
 	"context"
+	"github.com/chitushka/sso/internal/page"
 	"time"
 
 	"github.com/google/uuid"
@@ -12,7 +13,7 @@ type Repository interface {
 	UpsertLDAP(ctx context.Context, u User) (User, error)
 	FindByID(ctx context.Context, id uuid.UUID) (User, error)
 	FindByUsername(ctx context.Context, username string) (User, error)
-	List(ctx context.Context, limit, offset int) ([]User, error)
+	List(ctx context.Context, filter page.Query) ([]User, error)
 	Update(ctx context.Context, u User) (User, error)
 	SetMFA(ctx context.Context, id uuid.UUID, enabled bool, secret string) error
 	ConsumeMFACounter(ctx context.Context, id uuid.UUID, counter int64) (bool, error)

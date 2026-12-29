@@ -49,7 +49,7 @@ func (r *PostgresRepository) GrantRequestConsent(ctx context.Context, requestHas
 	}
 	var at, now time.Time
 	var mfa bool
-	err = tx.QueryRow(ctx, `SELECT auth_time,clock_timestamp(),mfa_version IS NOT NULL FROM sessions WHERE user_id=$1 AND token_hash=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE`, userID, sessionHash).Scan(&at, &now, &mfa)
+	err = tx.QueryRow(ctx, `SELECT auth_time,clock_timestamp(),mfa_version IS NOT NULL FROM sessions WHERE user_id=$1 AND token_hash=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp() AND last_activity>clock_timestamp()-interval '15 minutes' FOR SHARE`, userID, sessionHash).Scan(&at, &now, &mfa)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrLoginRequired
 	}

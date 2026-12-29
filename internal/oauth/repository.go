@@ -2,13 +2,14 @@ package oauth
 
 import (
 	"context"
+	"github.com/chitushka/sso/internal/page"
 
 	"github.com/google/uuid"
 )
 
 type Repository interface {
 	CreateClient(ctx context.Context, c Client) (Client, string, error)
-	ListClients(ctx context.Context) ([]Client, error)
+	ListClients(ctx context.Context, filter page.Query) ([]Client, error)
 	FindClientByClientID(ctx context.Context, clientID string) (Client, error)
 	FindClientByID(ctx context.Context, id uuid.UUID) (Client, error)
 	UpdateClient(ctx context.Context, c Client) (Client, error)

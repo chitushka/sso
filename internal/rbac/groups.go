@@ -3,6 +3,7 @@ package rbac
 import (
 	"context"
 	"errors"
+	"github.com/chitushka/sso/internal/page"
 	"strings"
 	"time"
 
@@ -21,7 +22,7 @@ type Group struct {
 
 // GroupRepository описывает операции с группами и их связями с пользователями и ролями.
 type GroupRepository interface {
-	ListGroups(ctx context.Context) ([]Group, error)
+	ListGroups(ctx context.Context, filter page.Query) ([]Group, error)
 	CreateGroup(ctx context.Context, g Group) (Group, error)
 	FindGroupByID(ctx context.Context, id uuid.UUID) (Group, error)
 	UpdateGroup(ctx context.Context, g Group) (Group, error)
@@ -45,7 +46,9 @@ type UpdateGroupInput struct {
 	Description string `json:"description"`
 }
 
-func (s *Service) ListGroups(ctx context.Context) ([]Group, error) { return s.repo.ListGroups(ctx) }
+func (s *Service) ListGroups(ctx context.Context, filter page.Query) ([]Group, error) {
+	return s.repo.ListGroups(ctx, filter)
+}
 func (s *Service) CreateGroup(ctx context.Context, in CreateGroupInput) (Group, error) {
 	in.Code = strings.TrimSpace(in.Code)
 	in.Name = strings.TrimSpace(in.Name)

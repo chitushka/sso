@@ -16,14 +16,28 @@ const editForm = ref({})
 const permsFor = ref(null)
 const rolePerms = ref([])
 
+const query = ref('')
+const page = ref(0)
+const hasNext = ref(false)
+const busyList = ref(false)
+let term = ''
+function search() {
+  term = query.value
+  page.value = 0
+  return load()
+}
 async function load() {
+  busyList.value = true
+  const params = { q: term, limit: 51, offset: page.value * 50 }
   try {
-    const [r, p] = await Promise.all([api.get('/api/v1/roles'), auth.can('permissions:read') ? api.get('/api/v1/permissions').catch(() => ({data:[]})) : Promise.resolve({data:[]})])
-    rolesList.value = r.data
+    const [r, p] = await Promise.all([api.get('/api/v1/roles', { params }), auth.can('permissions:read') ? api.get('/api/v1/permissions').catch(() => ({data:[]})) : Promise.resolve({data:[]})])
+    rolesList.value = r.data.slice(0,50)
+    hasNext.value = r.data.length > 50
     permissions.value = p.data
   } catch (e) {
     error.value = apiError(e)
   }
+  finally { busyList.value = false }
 }
 onMounted(load)
 
@@ -91,6 +105,10 @@ async function togglePerm(roleId, perm, assigned) {
 </script>
 
 <template>
+  <form class="input-group mb-3" @submit.prevent="search">
+    <input class="form-control" v-model="query" placeholder="Поиск по коду или названию" aria-label="Поиск" maxlength="256">
+    <button class="btn btn-outline-primary" :disabled="busyList">Найти</button>
+  </form>
   <div class="d-flex justify-content-between align-items-center mb-3">
     <h3 class="mb-0">{{ $t('roles.title') }}</h3>
     <button class="btn btn-primary btn-sm" v-if="auth.can('roles:create')" @click="creating = !creating">{{ $t('roles.create') }}</button>
@@ -148,7 +166,7 @@ async function togglePerm(roleId, perm, assigned) {
                   :checked="rolePerms.includes(p.id)"
                   :disabled="!auth.can('permissions:assign')" @change="togglePerm(r.id, p, rolePerms.includes(p.id))"
                 />
-                <label class="form-check-label" :for="r.id + p.id"><code>{{ p.code }}</code></label>
+                <label class="form-check-label" :for="r.id + p.id"><code>{{ p.code }}</code><span v-if="p.code === 'policy:require_mfa'"> · Требовать MFA при входе в приложения</span></label>
               </div>
             </div>
           </td>
@@ -156,4 +174,9 @@ async function togglePerm(roleId, perm, assigned) {
       </template>
     </tbody>
   </table>
+  <nav class="d-flex gap-2 align-items-center" aria-label="Страницы">
+    <button class="btn btn-outline-secondary" :disabled="busyList || !page" @click="page--; load()">Назад</button>
+    <span>Страница {{ page+1 }}</span>
+    <button class="btn btn-outline-secondary" :disabled="busyList || !hasNext" @click="page++; load()">Далее</button>
+  </nav>
 </template>

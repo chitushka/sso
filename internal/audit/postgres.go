@@ -56,10 +56,12 @@ func (r *PostgresRepository) List(ctx context.Context, f Filter) ([]Event, error
 		args = append(args, *f.To)
 		q += ` AND created_at<=$` + strconv.Itoa(len(args))
 	}
+	if f.Cursor.Time != nil {
+		args = append(args, *f.Cursor.Time, f.Cursor.ID)
+		q += " AND (created_at,id)<($" + strconv.Itoa(len(args)-1) + ",$" + strconv.Itoa(len(args)) + ")"
+	}
 	args = append(args, f.Limit)
 	q += ` ORDER BY created_at DESC,id DESC LIMIT $` + strconv.Itoa(len(args))
-	args = append(args, f.Offset)
-	q += ` OFFSET $` + strconv.Itoa(len(args))
 	rows, err := r.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err

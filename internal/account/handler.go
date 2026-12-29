@@ -157,6 +157,10 @@ func RegisterRoutes(r chi.Router, svc *Service, authSvc *auth.Service, protected
 			httpx.JSON(w, 200, map[string]any{"status": "mfa_enabled", "recovery_codes": codes})
 		})
 		r.With(protectedAuth).Post("/disable", func(w http.ResponseWriter, req *http.Request) {
+			if !auth.IdentityFromContext(req.Context()).Recent() {
+				httpx.Error(w, 401, "reauthentication_required")
+				return
+			}
 			userID, ok := currentUser(w, req)
 			if !ok {
 				return

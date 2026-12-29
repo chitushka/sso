@@ -11,7 +11,7 @@ const auth = useAuthStore()
 
 onMounted(async () => {
   await Promise.all(cards.filter(c=>auth.can(c.permission)).map(async c=>{
-    try {const {data}=await api.get(c.endpoint);counts.value[c.key]=data.length}
+    try {const {data}=await api.get(c.endpoint);counts.value[c.key]=c.key==='users' ? data.count : data.length}
     catch {counts.value[c.key]=null}
   }))
   try {
@@ -23,7 +23,7 @@ onMounted(async () => {
 })
 
 const cards = [
-  { to: '/users', title: t('dashboard.users'), key: 'users', permission:'users:read', endpoint:'/api/v1/users?limit=100' },
+  { to: '/users', title: t('dashboard.users'), key: 'users', permission:'users:read', endpoint:'/api/v1/directory/count' },
   { to: '/roles', title: t('dashboard.roles'), key: 'roles', permission:'roles:read', endpoint:'/api/v1/roles' },
   { to: '/clients', title: t('dashboard.clients'), key: 'clients', permission:'oauth_clients:read', endpoint:'/api/v1/oauth/clients' },
   { to: '/ldap', title: t('dashboard.providers'), key: 'providers', permission:'ldap:read', endpoint:'/api/v1/ldap/providers' }

@@ -55,6 +55,7 @@ func cleanup(parent context.Context, pool *pgxpool.Pool, logger *slog.Logger) (r
 		return err
 	}
 	statements := []struct{ table, filter string }{
+		{"key_challenges", "expires_at<now()"},
 		{"delivery_jobs", "expires_at < now() - interval '7 days'"},
 		{"sessions", "(expires_at < now() - interval '24 hours' AND NOT EXISTS (SELECT 1 FROM refresh_tokens r WHERE r.proof->>'SID'=sessions.id::text AND r.revoked_at IS NULL AND r.expires_at>now())) OR (revoked_at IS NOT NULL AND revoked_at < now() - interval '24 hours')"},
 		{"oauth_authorization_codes", "expires_at < now() - interval '1 hour'"},

@@ -3,6 +3,7 @@ package rbac
 import (
 	"context"
 	"errors"
+	"github.com/chitushka/sso/internal/page"
 	"strings"
 
 	"github.com/chitushka/sso/internal/audit"
@@ -18,7 +19,9 @@ func NewService(repo Repository, audit audit.Repository) *Service {
 	return &Service{repo: repo, audit: audit}
 }
 
-func (s *Service) ListRoles(ctx context.Context) ([]Role, error) { return s.repo.ListRoles(ctx) }
+func (s *Service) ListRoles(ctx context.Context, filter page.Query) ([]Role, error) {
+	return s.repo.ListRoles(ctx, filter)
+}
 func (s *Service) ListPermissions(ctx context.Context) ([]Permission, error) {
 	return s.repo.ListPermissions(ctx)
 }

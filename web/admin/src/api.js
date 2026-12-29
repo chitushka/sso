@@ -20,7 +20,8 @@ api.interceptors.response.use(
     const status = err.response?.status
     const onLoginPage = window.location.pathname.startsWith('/login')
     if (status === 401 && !err.config?.skipAuthRedirect && !onLoginPage && !err.config?.url?.includes('/auth/login')) {
-		window.location.href = '/login?continue=' + encodeURIComponent(window.location.pathname + window.location.search)
+		const reason = err.response?.data?.error === 'reauthentication_required' ? 'reauth=1&' : ''
+        window.location.href = '/login?' + reason + 'continue=' + encodeURIComponent(window.location.pathname + window.location.search)
     }
     return Promise.reject(err)
   }

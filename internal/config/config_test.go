@@ -37,7 +37,7 @@ func validProductionConfig() Config {
 		Security: SecurityConfig{
 			EncryptionKey: "encryption-key-that-is-at-least-32",
 		},
-		Token: TokenConfig{AccessTTL: 15 * time.Minute, SessionTTL: 24 * time.Hour, RefreshTTL: 24 * time.Hour},
+		Token: TokenConfig{AccessTTL: 15 * time.Minute, SessionTTL: 8 * time.Hour, RefreshTTL: 24 * time.Hour},
 		CORS:  CORSConfig{AllowedOrigins: []string{"https://sso.example.com"}},
 		OIDC:  OIDCConfig{Issuer: "https://sso.example.com"},
 		SMTP:  SMTPConfig{Host: "smtp.example.com", Port: 587, From: "sso@example.com", StartTLS: true},

@@ -122,7 +122,7 @@ func Load() (Config, error) {
 		},
 		Token: TokenConfig{
 			AccessTTL:  duration("SSO_ACCESS_TOKEN_TTL", 15*time.Minute),
-			SessionTTL: duration("SSO_SESSION_TTL", 720*time.Hour),
+			SessionTTL: duration("SSO_SESSION_TTL", 8*time.Hour),
 			RefreshTTL: duration("SSO_REFRESH_TOKEN_TTL", 720*time.Hour),
 		},
 		CORS: CORSConfig{
@@ -181,8 +181,8 @@ func (c Config) Validate() error {
 	if c.Token.AccessTTL <= 0 {
 		errs = append(errs, errors.New("SSO_ACCESS_TOKEN_TTL must be positive"))
 	}
-	if c.Token.SessionTTL <= 0 {
-		errs = append(errs, errors.New("SSO_SESSION_TTL must be positive"))
+	if c.Token.SessionTTL <= 0 || c.Token.SessionTTL > 8*time.Hour {
+		errs = append(errs, errors.New("SSO_SESSION_TTL должен быть больше нуля и не более 8 часов"))
 	}
 	if c.Token.RefreshTTL <= 0 {
 		errs = append(errs, errors.New("SSO_REFRESH_TOKEN_TTL must be positive"))

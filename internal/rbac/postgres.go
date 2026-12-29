@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/chitushka/sso/internal/audit"
+	"github.com/chitushka/sso/internal/page"
 
 	"github.com/chitushka/sso/internal/storage"
 	"github.com/google/uuid"
@@ -36,8 +37,8 @@ func scanPermission(row pgx.Row) (Permission, error) {
 	return p, err
 }
 
-func (r *PostgresRepository) ListRoles(ctx context.Context) ([]Role, error) {
-	rows, err := r.pool.Query(ctx, `SELECT id,code,name,coalesce(description,''),created_at,updated_at FROM roles ORDER BY code`)
+func (r *PostgresRepository) ListRoles(ctx context.Context, filter page.Query) ([]Role, error) {
+	rows, err := r.pool.Query(ctx, `SELECT id,code,name,coalesce(description,''),created_at,updated_at FROM roles WHERE strpos(lower(code),lower($1))>0 OR strpos(lower(name),lower($1))>0 ORDER BY code LIMIT NULLIF($2::int,0) OFFSET $3`, filter.Search, filter.Limit, filter.Offset)
 	if err != nil {
 		return nil, err
 	}
@@ -179,8 +180,8 @@ func scanGroup(row pgx.Row) (Group, error) {
 
 const groupCols = "id,code,name,coalesce(description,''),created_at,updated_at"
 
-func (r *PostgresRepository) ListGroups(ctx context.Context) ([]Group, error) {
-	rows, err := r.pool.Query(ctx, `SELECT `+groupCols+` FROM groups ORDER BY code`)
+func (r *PostgresRepository) ListGroups(ctx context.Context, filter page.Query) ([]Group, error) {
+	rows, err := r.pool.Query(ctx, `SELECT `+groupCols+` FROM groups WHERE strpos(lower(code),lower($1))>0 OR strpos(lower(name),lower($1))>0 ORDER BY code LIMIT NULLIF($2::int,0) OFFSET $3`, filter.Search, filter.Limit, filter.Offset)
 	if err != nil {
 		return nil, err
 	}

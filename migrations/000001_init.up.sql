@@ -326,6 +326,7 @@ CREATE TABLE public.roles (
 );
 
 CREATE TABLE public.sessions (
+    last_activity timestamptz NOT NULL DEFAULT clock_timestamp(),
     mfa_version bigint,
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     user_id uuid NOT NULL,
@@ -623,7 +624,7 @@ CREATE TRIGGER security_audit AFTER INSERT OR DELETE OR UPDATE ON public.role_pe
 
 CREATE TRIGGER security_audit AFTER INSERT OR DELETE OR UPDATE ON public.roles FOR EACH ROW EXECUTE FUNCTION public.write_security_audit();
 
-CREATE TRIGGER security_audit AFTER INSERT OR UPDATE ON public.sessions FOR EACH ROW EXECUTE FUNCTION public.write_security_audit();
+CREATE TRIGGER security_audit AFTER INSERT OR UPDATE OF revoked_at,token_hash,user_id,expires_at,auth_time,mfa_version ON public.sessions FOR EACH ROW EXECUTE FUNCTION public.write_security_audit();
 
 CREATE TRIGGER security_audit AFTER INSERT OR DELETE OR UPDATE ON public.user_consents FOR EACH ROW EXECUTE FUNCTION public.write_security_audit();
 
@@ -717,6 +718,10 @@ INSERT INTO public.roles(code,name,description) VALUES
     ('user','Пользователь','Обычный пользователь');
 
 INSERT INTO public.permissions(code,resource,action,description) VALUES
+    ('policy:require_mfa','policy','require_mfa','Требовать MFA для входа в приложения'),
+    ('users:effective','users','effective','Просмотр источников эффективных прав'),
+    ('users:bulk','users','bulk','Массовая блокировка и отзыв сессий'),
+    ('users:export','users','export','Экспорт выбранных пользователей'),
     ('users:read','users','read','Просмотр пользователей'),
     ('users:create','users','create','Создание пользователей'),
     ('users:update','users','update','Изменение пользователей'),
@@ -819,3 +824,38 @@ END $$;
 CREATE TRIGGER logout_session AFTER UPDATE OF revoked_at ON public.sessions
 FOR EACH ROW WHEN (OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL)
 EXECUTE FUNCTION public.logout_session();
+
+CREATE VIEW public.effective_roles AS
+ SELECT user_id,role_id,NULL::uuid AS group_id,'direct'::text AS source FROM public.user_roles
+ UNION ALL SELECT ug.user_id,gr.role_id,ug.group_id,ug.source FROM public.user_groups ug JOIN public.group_roles gr USING(group_id);
+CREATE VIEW public.mfa_required_users AS
+ SELECT DISTINCT er.user_id FROM public.effective_roles er JOIN public.role_permissions rp USING(role_id)
+ JOIN public.permissions p ON p.id=rp.permission_id WHERE p.code='policy:require_mfa';
+
+CREATE TABLE public.security_keys (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+ credential_id bytea UNIQUE NOT NULL,
+ credential jsonb NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX security_keys_user ON public.security_keys(user_id);
+CREATE TRIGGER security_audit AFTER INSERT OR UPDATE OR DELETE ON public.security_keys FOR EACH ROW EXECUTE FUNCTION public.write_security_audit();
+CREATE TABLE public.key_challenges (
+ binding text PRIMARY KEY,
+ user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+ auth_version bigint NOT NULL,
+ ceremony jsonb NOT NULL,
+ expires_at timestamptz NOT NULL DEFAULT clock_timestamp()+interval '2 minutes'
+);
+CREATE INDEX key_challenges_expiry ON public.key_challenges(expires_at);
+
+CREATE FUNCTION public.clear_disabled_keys() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ DELETE FROM public.security_keys WHERE user_id=NEW.id;
+ DELETE FROM public.key_challenges WHERE user_id=NEW.id;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER clear_disabled_keys AFTER UPDATE ON public.users
+ FOR EACH ROW WHEN ((OLD.mfa_enabled AND NOT NEW.mfa_enabled) OR NEW.status='deleted')
+ EXECUTE FUNCTION public.clear_disabled_keys();

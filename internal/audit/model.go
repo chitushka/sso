@@ -2,6 +2,7 @@ package audit
 
 import (
 	"context"
+	"github.com/chitushka/sso/internal/page"
 	"github.com/google/uuid"
 	"time"
 )
@@ -26,7 +27,7 @@ type Filter struct {
 	From        *time.Time
 	To          *time.Time
 	Limit       int
-	Offset      int
+	Cursor      page.Query
 }
 
 // Reader описывает отдельный потребительский порт чтения журнала.

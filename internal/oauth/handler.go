@@ -3,6 +3,7 @@ package oauth
 import (
 	"errors"
 	"github.com/chitushka/sso/internal/auth"
+	"github.com/chitushka/sso/internal/page"
 	"net/http"
 	"net/url"
 
@@ -67,7 +68,12 @@ func RegisterRoutes(r chi.Router, svc *Service, protectedAuth func(http.Handler)
 	r.Route("/api/v1/oauth/clients", func(r chi.Router) {
 		r.Use(protectedAuth)
 		r.With(require("oauth_clients", "read")).Get("/", func(w http.ResponseWriter, r *http.Request) {
-			out, err := svc.ListClients(r.Context())
+			filter, ok := page.Parse(r.URL.Query())
+			if !ok {
+				httpx.Error(w, 400, "invalid filter")
+				return
+			}
+			out, err := svc.ListClients(r.Context(), filter)
 			if err != nil {
 				httpx.Error(w, 500, "failed to list clients")
 				return

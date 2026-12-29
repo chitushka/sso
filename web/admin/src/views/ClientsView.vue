@@ -28,13 +28,27 @@ const form = ref(emptyForm())
 const splitList = (s) => String(s).split(/[\s,]+/).filter(Boolean)
 const joinList = (a) => (a || []).join(' ')
 
+const query = ref('')
+const page = ref(0)
+const hasNext = ref(false)
+const busyList = ref(false)
+let term = ''
+function search() {
+  term = query.value
+  page.value = 0
+  return load()
+}
 async function load() {
+  busyList.value = true
+  const params = { q: term, limit: 51, offset: page.value * 50 }
   try {
-    const { data } = await api.get('/api/v1/oauth/clients')
-    clients.value = data
+    const { data } = await api.get('/api/v1/oauth/clients', { params })
+    clients.value = data.slice(0,50)
+    hasNext.value = data.length > 50
   } catch (e) {
     error.value = apiError(e)
   }
+  finally { busyList.value = false }
 }
 onMounted(load)
 
@@ -102,6 +116,10 @@ async function remove(c) {
 </script>
 
 <template>
+  <form class="input-group mb-3" @submit.prevent="search">
+    <input class="form-control" v-model="query" placeholder="Поиск по коду или названию" aria-label="Поиск" maxlength="256">
+    <button class="btn btn-outline-primary" :disabled="busyList">Найти</button>
+  </form>
   <div class="d-flex justify-content-between align-items-center mb-3">
     <h3 class="mb-0">{{ $t('clients.title') }}</h3>
     <button class="btn btn-primary btn-sm" v-if="auth.can('oauth_clients:create')" @click="openCreate">{{ $t('clients.create') }}</button>
@@ -181,4 +199,9 @@ async function remove(c) {
       </tr>
     </tbody>
   </table>
+  <nav class="d-flex gap-2 align-items-center" aria-label="Страницы">
+    <button class="btn btn-outline-secondary" :disabled="busyList || !page" @click="page--; load()">Назад</button>
+    <span>Страница {{ page+1 }}</span>
+    <button class="btn btn-outline-secondary" :disabled="busyList || !hasNext" @click="page++; load()">Далее</button>
+  </nav>
 </template>

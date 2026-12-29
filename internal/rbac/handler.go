@@ -2,6 +2,7 @@ package rbac
 
 import (
 	"errors"
+	"github.com/chitushka/sso/internal/page"
 	"net/http"
 
 	"github.com/chitushka/sso/internal/httpx"
@@ -14,7 +15,12 @@ func RegisterRoutes(r chi.Router, svc *Service, protectedAuth func(http.Handler)
 	r.Route("/api/v1/roles", func(r chi.Router) {
 		r.Use(protectedAuth)
 		r.With(RequirePermission(repo, "roles", "read")).Get("/", func(w http.ResponseWriter, r *http.Request) {
-			out, err := svc.ListRoles(r.Context())
+			filter, ok := page.Parse(r.URL.Query())
+			if !ok {
+				httpx.Error(w, 400, "invalid filter")
+				return
+			}
+			out, err := svc.ListRoles(r.Context(), filter)
 			if err != nil {
 				httpx.Error(w, http.StatusInternalServerError, "failed to list roles")
 				return
@@ -144,7 +150,12 @@ func RegisterRoutes(r chi.Router, svc *Service, protectedAuth func(http.Handler)
 	r.Route("/api/v1/groups", func(r chi.Router) {
 		r.Use(protectedAuth)
 		r.With(RequirePermission(repo, "groups", "read")).Get("/", func(w http.ResponseWriter, r *http.Request) {
-			out, err := svc.ListGroups(r.Context())
+			filter, ok := page.Parse(r.URL.Query())
+			if !ok {
+				httpx.Error(w, 400, "invalid filter")
+				return
+			}
+			out, err := svc.ListGroups(r.Context(), filter)
 			if err != nil {
 				httpx.Error(w, http.StatusInternalServerError, "failed to list groups")
 				return

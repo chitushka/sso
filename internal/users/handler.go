@@ -3,20 +3,35 @@ package users
 import (
 	"errors"
 	"github.com/chitushka/sso/internal/httpx"
+	"github.com/chitushka/sso/internal/page"
 	"github.com/chitushka/sso/internal/storage"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"net/http"
-	"strconv"
 )
 
 func RegisterRoutes(r chi.Router, svc *Service, protectedAuth func(http.Handler) http.Handler, require func(string, string) func(http.Handler) http.Handler) {
 	r.Route("/api/v1/users", func(r chi.Router) {
 		r.Use(protectedAuth)
-		r.With(require("users", "read")).Get("/", func(w http.ResponseWriter, r *http.Request) {
-			limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-			offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-			out, err := svc.List(r.Context(), limit, offset)
+		filterAccess := func(param, resource string) func(http.Handler) http.Handler {
+			return func(next http.Handler) http.Handler {
+				guarded := require(resource, "read")(next)
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Query().Get(param) != "" {
+						guarded.ServeHTTP(w, r)
+						return
+					}
+					next.ServeHTTP(w, r)
+				})
+			}
+		}
+		r.With(require("users", "read"), filterAccess("role", "roles"), filterAccess("group", "groups")).Get("/", func(w http.ResponseWriter, r *http.Request) {
+			filter, ok := page.Parse(r.URL.Query())
+			if !ok || filter.Offset != 0 {
+				httpx.Error(w, 400, "invalid filter")
+				return
+			}
+			out, err := svc.List(r.Context(), filter)
 			if err != nil {
 				httpx.Error(w, 500, "failed to list users")
 				return

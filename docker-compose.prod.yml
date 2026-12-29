@@ -20,7 +20,7 @@ services:
       SSO_DATABASE_URL: ${SSO_DATABASE_URL:?Set a PostgreSQL URL with sslmode=require, verify-ca, or verify-full}
       SSO_ENCRYPTION_KEY: ${SSO_ENCRYPTION_KEY:?Set a random key of at least 32 characters}
       SSO_ACCESS_TOKEN_TTL: ${SSO_ACCESS_TOKEN_TTL:-15m}
-      SSO_SESSION_TTL: ${SSO_SESSION_TTL:-720h}
+      SSO_SESSION_TTL: ${SSO_SESSION_TTL:-8h}
       SSO_REFRESH_TOKEN_TTL: ${SSO_REFRESH_TOKEN_TTL:-720h}
       SSO_CORS_ALLOWED_ORIGINS: ${SSO_CORS_ALLOWED_ORIGINS:?Set the HTTPS admin UI origin}
       SSO_ISSUER: ${SSO_ISSUER:?Set the public HTTPS issuer}

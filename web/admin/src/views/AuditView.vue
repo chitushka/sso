@@ -6,18 +6,33 @@ const events = ref([])
 const error = ref('')
 const filters = ref({ action: '', from: '', to: '', limit: 50 })
 
+const cursors = ['']
+const page = ref(0)
+const more = ref(false)
+const busy = ref(false)
+let applied = { ...filters.value }
+function search() {
+  applied = { ...filters.value }
+  page.value = 0
+  return load()
+}
 async function load() {
+  busy.value = true
   error.value = ''
-  const params = { limit: filters.value.limit }
-  if (filters.value.action) params.action = filters.value.action
-  if (filters.value.from) params.from = new Date(filters.value.from).toISOString()
-  if (filters.value.to) params.to = new Date(filters.value.to).toISOString()
+  const params = { limit: Number(applied.limit)+1, cursor: cursors[page.value] }
+  if (applied.action) params.action = applied.action
+  if (applied.from) params.from = new Date(applied.from).toISOString()
+  if (applied.to) params.to = new Date(applied.to).toISOString()
   try {
     const { data } = await api.get('/api/v1/audit', { params })
-    events.value = data
+    events.value = data.slice(0,applied.limit)
+    more.value = data.length > applied.limit
+    const last = events.value.at(-1)
+    if (last) cursors[page.value+1] = last.created_at + ',' + last.id
   } catch (e) {
     error.value = apiError(e)
   }
+  finally { busy.value = false }
 }
 onMounted(load)
 </script>
@@ -26,7 +41,7 @@ onMounted(load)
   <h3 class="mb-3">{{ $t('audit.title') }}</h3>
   <div v-if="error" class="alert alert-danger py-2">{{ error }}</div>
 
-  <form class="row g-2 mb-3" @submit.prevent="load">
+  <form class="row g-2 mb-3" @submit.prevent="search">
     <div class="col-md-3"><input v-model="filters.action" class="form-control" :placeholder="$t('audit.actionHint')" /></div>
     <div class="col-md-3"><input v-model="filters.from" type="datetime-local" class="form-control" /></div>
     <div class="col-md-3"><input v-model="filters.to" type="datetime-local" class="form-control" /></div>
@@ -53,4 +68,9 @@ onMounted(load)
     </tbody>
   </table>
   <p v-if="!events.length" class="text-muted">{{ $t('audit.empty') }}</p>
+  <div class="d-flex gap-2 align-items-center">
+    <button class="btn btn-outline-secondary" :disabled="!page || busy" @click="page--; load()">Назад</button>
+    <span>Страница {{ page+1 }}</span>
+    <button class="btn btn-outline-secondary" :disabled="!more || busy" @click="page++; load()">Далее</button>
+  </div>
 </template>

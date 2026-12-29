@@ -44,7 +44,7 @@ services:
       # Передавайте настоящий ключ через .env или shell; значение по умолчанию предназначено только для разработки.
       SSO_ENCRYPTION_KEY: ${SSO_ENCRYPTION_KEY:-change-me-please-change-me-please-change-me}
       SSO_ACCESS_TOKEN_TTL: 15m
-      SSO_SESSION_TTL: 720h
+      SSO_SESSION_TTL: 8h
       SSO_REFRESH_TOKEN_TTL: 720h
       SSO_CORS_ALLOWED_ORIGINS: http://localhost:3000,http://localhost:5173,http://localhost:8080
       SSO_ISSUER: http://localhost:8080

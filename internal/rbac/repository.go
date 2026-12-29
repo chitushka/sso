@@ -2,13 +2,14 @@ package rbac
 
 import (
 	"context"
+	"github.com/chitushka/sso/internal/page"
 
 	"github.com/google/uuid"
 )
 
 type Repository interface {
 	GroupRepository
-	ListRoles(ctx context.Context) ([]Role, error)
+	ListRoles(ctx context.Context, filter page.Query) ([]Role, error)
 	CreateRole(ctx context.Context, role Role) (Role, error)
 	FindRoleByID(ctx context.Context, id uuid.UUID) (Role, error)
 	UpdateRole(ctx context.Context, role Role) (Role, error)

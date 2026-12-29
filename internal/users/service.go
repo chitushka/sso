@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/chitushka/sso/internal/mailer"
+	"github.com/chitushka/sso/internal/page"
 	"strings"
 	"time"
 
@@ -128,14 +129,11 @@ func newActivationToken() (string, string, error) {
 	return raw, hex.EncodeToString(sum[:]), nil
 }
 
-func (s *Service) List(ctx context.Context, limit, offset int) ([]User, error) {
-	if limit <= 0 || limit > 100 {
-		limit = 50
+func (s *Service) List(ctx context.Context, filter page.Query) ([]User, error) {
+	if filter.Limit <= 0 || filter.Limit > 100 {
+		filter.Limit = 50
 	}
-	if offset < 0 {
-		offset = 0
-	}
-	return s.repo.List(ctx, limit, offset)
+	return s.repo.List(ctx, filter)
 }
 func (s *Service) Get(ctx context.Context, id uuid.UUID) (User, error) {
 	return s.repo.FindByID(ctx, id)

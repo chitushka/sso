@@ -130,6 +130,9 @@ def drill(folder):
     a=serve('api1','true')
     b=serve('api2')
     docker('exec','-i',net+'-api1','/app/sso-api','bootstrap-admin',data=json.dumps(dict(login,email='operator@example.org')).encode())
+    # Для проверки OAuth используем отдельную запись без административной роли.
+    sql('primary',"""INSERT INTO users(username,email,password_hash) SELECT 'drill-user','drill@example.org',password_hash FROM users WHERE username='operator'""")
+    login['username']='drill-user'
     sql('primary',"""INSERT INTO oauth_clients(client_id,name,type,redirect_uris,allowed_scopes,skip_consent)
         VALUES('drill','drill','public','{https://app.example/callback}','{openid}',true)""")
     print('Две реплики готовы',flush=True)

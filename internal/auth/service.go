@@ -30,6 +30,7 @@ type Service struct {
 	sessionTTL      time.Duration
 	ldap            LDAPAuthenticator
 	mfa             MFAVerifier
+	keys            KeyVerifier
 	pending         MFALoginRepository
 	passwordLimiter LoginLimiter
 	mfaLimiter      LoginLimiter
@@ -160,6 +161,21 @@ func (s *Service) CompleteMFALogin(ctx context.Context, mfaToken, code string, i
 	if s.pending == nil || s.mfa == nil {
 		return LoginResult{}, errors.New("mfa is not configured")
 	}
+	return s.complete(ctx, mfaToken, code, nil, in)
+}
+
+type KeyVerifier interface {
+	Verify(context.Context, MFALogin, []byte) (bool, error)
+}
+
+func (s *Service) WithKeys(k KeyVerifier) { s.keys = k }
+func (s *Service) CompleteKeyLogin(ctx context.Context, token string, response []byte, in LoginInput) (LoginResult, error) {
+	if s.keys == nil || len(response) == 0 {
+		return LoginResult{}, ErrInvalidMFACode
+	}
+	return s.complete(ctx, token, "", response, in)
+}
+func (s *Service) complete(ctx context.Context, mfaToken, code string, response []byte, in LoginInput) (LoginResult, error) {
 	pending, err := s.pending.FindMFALogin(ctx, HashSessionToken(mfaToken))
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
@@ -182,7 +198,12 @@ func (s *Service) CompleteMFALogin(ctx context.Context, mfaToken, code string, i
 	if err := s.limitLogin(ctx, in.Username, true); err != nil {
 		return LoginResult{}, err
 	}
-	ok, err := s.mfa.VerifyCode(ctx, u, code)
+	var ok bool
+	if response == nil {
+		ok, err = s.mfa.VerifyCode(ctx, u, code)
+	} else {
+		ok, err = s.keys.Verify(audit.WithRequestContext(ctx, u.ID, in.IP, in.UserAgent), pending, response)
+	}
 	if err != nil {
 		return LoginResult{}, ErrLoginLimiterUnavailable
 	}

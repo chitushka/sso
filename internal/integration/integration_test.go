@@ -894,6 +894,7 @@ func TestEndToEnd(t *testing.T) {
 	if resp := doJSON(t, "GET", "/metrics", admin.credential(), nil, nil); resp.StatusCode != 200 {
 		t.Fatalf("Проверка прав после MFA: %d", resp.StatusCode)
 	}
+	directoryEndToEnd(t, admin)
 	administrativeCRUDEndToEnd(t, admin.credential())
 
 	// 4. Создание конфиденциального OAuth-клиента с skip_consent для headless flow.

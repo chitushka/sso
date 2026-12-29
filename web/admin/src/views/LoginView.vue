@@ -68,6 +68,21 @@ async function submit() {
   }
 }
 
+async function useKey() {
+  error.value = ''
+  busy.value = true
+  try {
+    const input = { mfa_token: mfaToken.value }
+    const { data } = await api.post('/api/v1/auth/key/begin', input, { skipAuthRedirect: true })
+    const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(data.publicKey)
+    const key = await navigator.credentials.get({ publicKey })
+    const result = await api.post('/api/v1/auth/key/finish', { ...input, credential: key.toJSON() }, { skipAuthRedirect: true })
+    await finish(result.data)
+  } catch {
+    error.value = 'Не удалось подтвердить вход ключом. Повторите попытку или введите код.'
+  } finally { busy.value = false }
+}
+
 async function submitCode() {
   error.value = ''
   busy.value = true
@@ -101,6 +116,7 @@ async function submitCode() {
       <div class="card shadow-sm">
         <div class="card-body">
           <h4 class="card-title mb-3 text-center">{{ $t('login.title') }}</h4>
+          <p v-if="route.query.reauth === '1'" class="alert alert-info">Для критического действия войдите заново и повторите действие.</p>
           <div v-if="error" class="alert alert-danger py-2">{{ error }}</div>
 
           <form v-if="!mfaRequired" @submit.prevent="submit">
@@ -125,6 +141,7 @@ async function submitCode() {
           </form>
 
           <form v-else @submit.prevent="submitCode">
+            <button type="button" class="btn btn-outline-primary w-100 mb-3" :disabled="busy" @click="useKey">Войти с ключом FIDO2</button>
             <p class="text-muted small">{{ $t('login.mfaHelp') }}</p>
             <div class="mb-3">
               <input v-model="code" class="form-control text-center" placeholder="123456" autocomplete="one-time-code" required autofocus />

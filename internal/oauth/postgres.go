@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"github.com/chitushka/sso/internal/audit"
+	"github.com/chitushka/sso/internal/page"
 
 	"github.com/chitushka/sso/internal/auth"
 	"github.com/chitushka/sso/internal/storage"
@@ -59,8 +60,8 @@ func (r *PostgresRepository) CreateClient(ctx context.Context, c Client) (Client
 	out, err := scanClient(row)
 	return out, raw, err
 }
-func (r *PostgresRepository) ListClients(ctx context.Context) ([]Client, error) {
-	rows, err := r.pool.Query(ctx, `SELECT `+clientCols+` FROM oauth_clients ORDER BY created_at DESC`)
+func (r *PostgresRepository) ListClients(ctx context.Context, filter page.Query) ([]Client, error) {
+	rows, err := r.pool.Query(ctx, `SELECT `+clientCols+` FROM oauth_clients WHERE strpos(lower(client_id),lower($1))>0 OR strpos(lower(name),lower($1))>0 ORDER BY created_at DESC,id DESC LIMIT NULLIF($2::int,0) OFFSET $3`, filter.Search, filter.Limit, filter.Offset)
 	if err != nil {
 		return nil, err
 	}

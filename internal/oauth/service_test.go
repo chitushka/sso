@@ -3,6 +3,7 @@ package oauth
 import (
 	"context"
 	"errors"
+	"github.com/chitushka/sso/internal/page"
 	"net/url"
 	"strings"
 	"testing"
@@ -45,7 +46,7 @@ func (r *fakeRepo) CreateClient(_ context.Context, c Client) (Client, string, er
 	r.clients[c.ClientID] = c
 	return c, "", nil
 }
-func (r *fakeRepo) ListClients(_ context.Context) ([]Client, error) { return nil, nil }
+func (r *fakeRepo) ListClients(_ context.Context, _ page.Query) ([]Client, error) { return nil, nil }
 func (r *fakeRepo) FindClientByClientID(_ context.Context, clientID string) (Client, error) {
 	c, ok := r.clients[clientID]
 	if !ok {
@@ -224,7 +225,7 @@ func (f *fakeUsers) FindByID(_ context.Context, id uuid.UUID) (users.User, error
 func (f *fakeUsers) FindByUsername(_ context.Context, _ string) (users.User, error) {
 	return f.u, nil
 }
-func (f *fakeUsers) List(_ context.Context, _, _ int) ([]users.User, error)        { return nil, nil }
+func (f *fakeUsers) List(_ context.Context, _ page.Query) ([]users.User, error)    { return nil, nil }
 func (f *fakeUsers) Update(_ context.Context, u users.User) (users.User, error)    { return u, nil }
 func (f *fakeUsers) SetMFA(_ context.Context, _ uuid.UUID, _ bool, _ string) error { return nil }
 func (f *fakeUsers) ConsumeMFACounter(_ context.Context, _ uuid.UUID, _ int64) (bool, error) {

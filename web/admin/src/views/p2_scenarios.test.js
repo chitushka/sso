@@ -38,19 +38,20 @@ describe('эффективные права и страницы пользова
     const calls = []
     api.defaults.adapter = async config => {
       calls.push(config.url)
-      const offset = Number(new URL(config.url, 'http://localhost').searchParams.get('offset'))
-      return { config, status: 200, data: Array.from({ length: Math.min(51, 120 - offset) }, (_, i) => ({ id: String(offset + i), username: `user-${offset + i}`, status: 'active' })) }
+      const cursor = new URL(config.url, 'http://localhost').searchParams.get('cursor')
+      const offset = cursor ? Number(cursor.split(',')[1]) + 1 : 0
+      return { config, status: 200, data: Array.from({ length: Math.min(51, 120 - offset) }, (_, i) => ({ id: String(offset + i), created_at: '2026-01-01T00:00:00Z', username: `user-${offset + i}`, status: 'active' })) }
     }
     const view = await page(UsersView, ['users:read'])
     expect(view.findAll('tbody tr')).toHaveLength(50)
-    expect(view.findAll('button')).toHaveLength(2)
-    await view.findAll('button')[1].trigger('click'); await flushPromises()
+    expect(view.findAll('[aria-label="Страницы пользователей"] button')).toHaveLength(2)
+    await view.findAll('[aria-label="Страницы пользователей"] button')[1].trigger('click'); await flushPromises()
     expect(view.text()).toContain('user-50')
-    await view.findAll('button')[1].trigger('click'); await flushPromises()
+    await view.findAll('[aria-label="Страницы пользователей"] button')[1].trigger('click'); await flushPromises()
     expect(view.findAll('tbody tr')).toHaveLength(20)
     expect(view.text()).toContain('user-119')
-    expect(view.findAll('button')[1].attributes('disabled')).toBeDefined()
-    expect(calls).toEqual(['/api/v1/users?limit=51&offset=0', '/api/v1/users?limit=51&offset=50', '/api/v1/users?limit=51&offset=100'])
+    expect(view.findAll('[aria-label="Страницы пользователей"] button')[1].attributes('disabled')).toBeDefined()
+    expect(calls.map(x=>new URL(x,'http://localhost').searchParams.get('cursor'))).toEqual([null,'2026-01-01T00:00:00Z,49','2026-01-01T00:00:00Z,99'])
   })
 
   it('сохраняет список при отказе дополнительного API ролей', async () => {

@@ -36,6 +36,10 @@ func RequirePermission(repo Repository, resource, action string) func(http.Handl
 				httpx.Error(w, http.StatusForbidden, "permission denied")
 				return
 			}
+			if r.Method != http.MethodGet && r.Method != http.MethodHead && !claims.Recent() {
+				httpx.Error(w, 401, "reauthentication_required")
+				return
+			}
 			ip := r.RemoteAddr
 			if host, _, splitErr := net.SplitHostPort(r.RemoteAddr); splitErr == nil {
 				ip = host

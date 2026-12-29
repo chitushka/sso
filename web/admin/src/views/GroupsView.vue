@@ -16,14 +16,28 @@ const editForm = ref({})
 const rolesFor = ref(null)
 const groupRoles = ref([])
 
+const query = ref('')
+const page = ref(0)
+const hasNext = ref(false)
+const busyList = ref(false)
+let term = ''
+function search() {
+  term = query.value
+  page.value = 0
+  return load()
+}
 async function load() {
+  busyList.value = true
+  const params = { q: term, limit: 51, offset: page.value * 50 }
   try {
-    const [g, r] = await Promise.all([api.get('/api/v1/groups'), auth.can('roles:read') ? api.get('/api/v1/roles').catch(() => ({data:[]})) : Promise.resolve({data:[]})])
-    groups.value = g.data
+    const [g, r] = await Promise.all([api.get('/api/v1/groups', { params }), auth.can('roles:read') ? api.get('/api/v1/roles').catch(() => ({data:[]})) : Promise.resolve({data:[]})])
+    groups.value = g.data.slice(0,50)
+    hasNext.value = g.data.length > 50
     roles.value = r.data
   } catch (e) {
     error.value = apiError(e)
   }
+  finally { busyList.value = false }
 }
 onMounted(load)
 
@@ -91,6 +105,10 @@ async function toggleRole(groupId, role, assigned) {
 </script>
 
 <template>
+  <form class="input-group mb-3" @submit.prevent="search">
+    <input class="form-control" v-model="query" placeholder="Поиск по коду или названию" aria-label="Поиск" maxlength="256">
+    <button class="btn btn-outline-primary" :disabled="busyList">Найти</button>
+  </form>
   <div class="d-flex justify-content-between align-items-center mb-3">
     <h3 class="mb-0">{{ $t('groups.title') }}</h3>
     <button class="btn btn-primary btn-sm" v-if="auth.can('groups:create')" @click="creating = !creating">{{ $t('groups.create') }}</button>
@@ -152,4 +170,9 @@ async function toggleRole(groupId, role, assigned) {
     </tbody>
   </table>
   <p v-if="!groups.length" class="text-muted">{{ $t('groups.empty') }}</p>
+  <nav class="d-flex gap-2 align-items-center" aria-label="Страницы">
+    <button class="btn btn-outline-secondary" :disabled="busyList || !page" @click="page--; load()">Назад</button>
+    <span>Страница {{ page+1 }}</span>
+    <button class="btn btn-outline-secondary" :disabled="busyList || !hasNext" @click="page++; load()">Далее</button>
+  </nav>
 </template>

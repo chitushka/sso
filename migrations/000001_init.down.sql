@@ -1,5 +1,6 @@
 -- Полный откат начальной схемы; расширение PostgreSQL остаётся доступным базе.
-DROP TABLE public.session_clients, public.delivery_jobs, public.audit_logs,
+DROP VIEW public.mfa_required_users,public.effective_roles;
+DROP TABLE public.security_keys,public.key_challenges,public.session_clients, public.delivery_jobs, public.audit_logs,
     public.broker_login_states,
     public.encryption_key_metadata,
     public.federated_identities,
@@ -34,3 +35,4 @@ DROP FUNCTION public.write_security_audit();
 DROP FUNCTION public.protect_identity_source();
 
 DROP FUNCTION public.logout_session(), public.enqueue_mail();
+DROP FUNCTION public.clear_disabled_keys();

@@ -55,7 +55,7 @@ func (r *PostgresRepository) CreateCode(ctx context.Context, c AuthorizationCode
 	}
 	var sessionID uuid.UUID
 	var now time.Time
-	err = tx.QueryRow(ctx, `SELECT id,auth_time,clock_timestamp(),mfa_version IS NOT NULL FROM sessions WHERE token_hash=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE`, c.SessionHash, c.UserID).Scan(&sessionID, &c.AuthTime, &now, &c.Proof.MFA)
+	err = tx.QueryRow(ctx, `SELECT id,auth_time,clock_timestamp(),mfa_version IS NOT NULL FROM sessions WHERE token_hash=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp() AND last_activity>clock_timestamp()-interval '15 minutes' FOR SHARE`, c.SessionHash, c.UserID).Scan(&sessionID, &c.AuthTime, &now, &c.Proof.MFA)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, ErrLoginRequired
 	}
@@ -64,6 +64,15 @@ func (r *PostgresRepository) CreateCode(ctx context.Context, c AuthorizationCode
 	}
 	if err := c.Requirements.check(c.AuthTime, c.Started, now, c.Proof.MFA); err != nil {
 		return c, err
+	}
+	if !c.Proof.MFA {
+		var required bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM mfa_required_users WHERE user_id=$1)`, c.UserID).Scan(&required); err != nil {
+			return c, err
+		}
+		if required {
+			return c, errACR
+		}
 	}
 	c.Proof.SID = sessionID.String()
 	err = tx.QueryRow(ctx, `INSERT INTO oauth_authorization_codes(code_hash,client_id,user_id,redirect_uri,scope,code_challenge,code_challenge_method,nonce,expires_at,auth_version,auth_time,proof)
@@ -84,7 +93,7 @@ func (r *PostgresRepository) ExchangeGrant(ctx context.Context, exchange GrantEx
 	defer func() { _ = tx.Rollback(ctx) }()
 	// Все операции над grant и его семьёй сначала блокируют пользователя.
 	var valid bool
-	err = tx.QueryRow(ctx, `SELECT status='active' AND auth_version=$2 FROM users WHERE id=$1 FOR UPDATE`, t.UserID, t.AuthVersion).Scan(&valid)
+	err = tx.QueryRow(ctx, `SELECT status='active' AND auth_version=$2 AND ($3 OR NOT EXISTS(SELECT FROM mfa_required_users WHERE user_id=$1)) FROM users WHERE id=$1 FOR UPDATE`, t.UserID, t.AuthVersion, t.Proof.MFA).Scan(&valid)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !valid) {
 		return ErrInvalidGrant
 	}

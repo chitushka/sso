@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/chitushka/sso/internal/audit"
+	"github.com/chitushka/sso/internal/page"
 	"time"
 
 	"github.com/chitushka/sso/internal/storage"
@@ -94,8 +95,13 @@ func (r *PostgresRepository) FindByUsername(ctx context.Context, username string
 func (r *PostgresRepository) FindByEmail(ctx context.Context, email string) (User, error) {
 	return scanUser(r.pool.ReadRow(ctx, `SELECT `+userCols+` FROM users WHERE lower(email)=lower($1) AND status <> 'deleted' ORDER BY created_at ASC LIMIT 1`, email))
 }
-func (r *PostgresRepository) List(ctx context.Context, limit, offset int) ([]User, error) {
-	rows, err := r.pool.Query(ctx, `SELECT `+userCols+` FROM users ORDER BY created_at DESC,id DESC LIMIT $1 OFFSET $2`, limit, offset)
+func (r *PostgresRepository) List(ctx context.Context, filter page.Query) ([]User, error) {
+	rows, err := r.pool.Query(ctx, `SELECT `+userCols+` FROM users u WHERE ($1::timestamptz IS NULL OR (created_at,id)<($1,$2))
+ AND ($3='' OR strpos(lower(username),lower($3))>0 OR strpos(lower(email),lower($3))>0)
+ AND ($4='' OR status=$4) AND ($5='' OR source=$5)
+ AND ($6='' OR EXISTS(SELECT FROM user_groups ug WHERE ug.user_id=u.id AND ug.group_id::text=$6))
+ AND ($7='' OR EXISTS(SELECT FROM effective_roles er WHERE er.user_id=u.id AND er.role_id::text=$7))
+ ORDER BY created_at DESC,id DESC LIMIT $8`, filter.Time, filter.ID, filter.Search, filter.Status, filter.Source, filter.Group, filter.Role, filter.Limit)
 	if err != nil {
 		return nil, err
 	}

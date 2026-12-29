@@ -60,7 +60,13 @@ func (r *PostgresSessionRepository) Create(ctx context.Context, s Session) (Sess
 }
 func (r *PostgresSessionRepository) FindByTokenHash(ctx context.Context, hash string) (Session, error) {
 	var s Session
-	err := r.pool.ReadRow(ctx, `SELECT id,user_id,token_hash,ip,user_agent,expires_at,revoked_at,auth_time,mfa_version FROM sessions WHERE token_hash=$1`, hash).Scan(&s.ID, &s.UserID, &s.TokenHash, &s.IP, &s.UserAgent, &s.ExpiresAt, &s.RevokedAt, &s.AuthTime, &s.MFAVersion)
+	err := r.pool.QueryRow(ctx, `WITH touched AS (
+ UPDATE sessions SET last_activity=clock_timestamp()
+ WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp()
+ AND last_activity>clock_timestamp()-interval '15 minutes' AND last_activity<clock_timestamp()-interval '15 seconds'
+ RETURNING last_activity)
+ SELECT id,user_id,token_hash,ip,user_agent,least(expires_at,coalesce((SELECT last_activity FROM touched),last_activity)+interval '15 minutes'),revoked_at,auth_time,mfa_version
+ FROM sessions WHERE token_hash=$1`, hash).Scan(&s.ID, &s.UserID, &s.TokenHash, &s.IP, &s.UserAgent, &s.ExpiresAt, &s.RevokedAt, &s.AuthTime, &s.MFAVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, storage.ErrNotFound
 	}
@@ -105,7 +111,7 @@ func (r *PostgresSessionRepository) RevokeAllByUser(ctx context.Context, userID 
 	return err
 }
 func (r *PostgresSessionRepository) ListByUser(ctx context.Context, userID uuid.UUID) ([]Session, error) {
-	rows, err := r.pool.Query(ctx, `SELECT id,user_id,token_hash,ip,user_agent,expires_at,revoked_at,created_at,auth_time FROM sessions WHERE user_id=$1 AND revoked_at IS NULL AND expires_at>now() ORDER BY created_at DESC`, userID)
+	rows, err := r.pool.Query(ctx, `SELECT id,user_id,token_hash,ip,user_agent,expires_at,revoked_at,created_at,auth_time FROM sessions WHERE user_id=$1 AND revoked_at IS NULL AND expires_at>now() AND last_activity>now()-interval '15 minutes' ORDER BY created_at DESC`, userID)
 	if err != nil {
 		return nil, err
 	}

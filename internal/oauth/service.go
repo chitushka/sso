@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"github.com/chitushka/sso/internal/page"
 	"net/url"
 	"strings"
 	"time"
@@ -106,7 +107,9 @@ func (s *Service) CreateClient(ctx context.Context, in CreateClientInput) (Creat
 func (s *Service) GetClient(ctx context.Context, id uuid.UUID) (Client, error) {
 	return s.repo.FindClientByID(ctx, id)
 }
-func (s *Service) ListClients(ctx context.Context) ([]Client, error) { return s.repo.ListClients(ctx) }
+func (s *Service) ListClients(ctx context.Context, filter page.Query) ([]Client, error) {
+	return s.repo.ListClients(ctx, filter)
+}
 
 type UpdateClientInput struct {
 	Name                   string   `json:"name"`
