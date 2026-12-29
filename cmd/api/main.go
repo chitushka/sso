@@ -49,6 +49,14 @@ func main() {
 		os.Exit(1)
 	}
 	defer a.Close()
+	var metrics *http.Server
+	if cfg.MetricsDir != "" {
+		metrics, err = serveMetrics(cfg.MetricsDir, a.Metrics, logger)
+		if err != nil {
+			logger.Error("Не удалось открыть порт метрик", "error", err)
+			os.Exit(1)
+		}
+	}
 
 	srv := &http.Server{
 		Addr:              cfg.HTTP.Address,
@@ -71,6 +79,9 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
+	if metrics != nil {
+		_ = metrics.Shutdown(shutdownCtx)
+	}
 }
 
 func runEncryptionKeyRotation() int {

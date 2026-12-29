@@ -1,0 +1,21 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+rule_files:
+  - storage-alerts.yml
+  - operations-alerts.yml
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+scrape_configs:
+  - job_name: sso
+    scheme: https
+    scrape_timeout: 8s
+    tls_config:
+      ca_file: /etc/prometheus/tls/server-ca.crt
+      cert_file: /etc/prometheus/tls/client.crt
+      key_file: /etc/prometheus/tls/client.key
+      min_version: TLS13
+    static_configs:
+      - targets: ["api1:9443", "api2:9443"]

@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"github.com/go-chi/chi/v5"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -39,6 +41,36 @@ func TestMetricsExposeLoginLimitsWithoutUserLabels(t *testing.T) {
 	} {
 		if !strings.Contains(w.Body.String(), expected) {
 			t.Fatalf("отсутствует метрика %q", expected)
+		}
+	}
+}
+
+func TestRouteHistogramAndLoginPrivacy(t *testing.T) {
+	m := NewMetrics()
+	router := chi.NewRouter()
+	router.Use(m.Handler)
+	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }
+	router.Get("/users/{id}", ok)
+	router.Post("/api/v1/auth/login", ok)
+	for _, path := range []string{"/users/private-id?token=secret-value", "/users/other-id", "/api/v1/auth/login"} {
+		method := "GET"
+		if strings.HasSuffix(path, "login") {
+			method = "POST"
+		}
+		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(method, path, nil))
+	}
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("private-method", "/private-path", nil))
+	w := httptest.NewRecorder()
+	m.Expose(w, httptest.NewRequest("GET", "/metrics", nil))
+	body := w.Body.String()
+	for _, s := range []string{`sso_route_duration_seconds_count{route="/users/{id}"} 2`, `sso_route_duration_seconds_bucket{route="/users/{id}",le="+Inf"} 2`, `sso_login_responses_total{route="/api/v1/auth/login",status="204"} 1`} {
+		if !strings.Contains(body, s) {
+			t.Error("отсутствует", s)
+		}
+	}
+	for _, s := range []string{"private-id", "other-id", "secret-value", "private-method", "private-path"} {
+		if strings.Contains(body, s) {
+			t.Fatal("значение запроса попало в метрики")
 		}
 	}
 }

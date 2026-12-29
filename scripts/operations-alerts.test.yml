@@ -1,0 +1,68 @@
+rule_files: [operations-alerts.yml]
+evaluation_interval: 15s
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{job="sso"}'
+        values: '0+0x8'
+      - series: 'sso_queue_scrape_error'
+        values: '1+0x8'
+      - series: 'sso_pool_acquired'
+        values: '10+0x8'
+      - series: 'sso_queue_overdue_seconds'
+        values: '180+0x8'
+      - series: 'sso_operations_total{result="error",operation="smtp"}'
+        values: '1+2x8'
+      - series: 'sso_ldap_sync_errors_total'
+        values: '1+1x8'
+      - series: 'sso_login_responses_total{status="503"}'
+        values: '1+1x8'
+      - series: 'sso_pool_max'
+        values: '10+0x8'
+      - series: 'sso_route_duration_seconds_bucket{route="/login",le="1"}'
+        values: '0+1x8'
+      - series: 'sso_route_duration_seconds_bucket{route="/login",le="5"}'
+        values: '0+10x8'
+      - series: 'sso_route_duration_seconds_bucket{route="/login",le="+Inf"}'
+        values: '0+10x8'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SSOLatency
+        exp_alerts:
+          - exp_labels: {severity: warning, route: /login}
+            exp_annotations: {summary: "Задержка p99 превышает две секунды"}
+      - eval_time: 5m
+        alertname: SSOReplicaDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: sso}
+            exp_annotations: {summary: "Недоступна реплика SSO или канал сбора"}
+      - eval_time: 5m
+        alertname: SSOStorageUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "Недоступна БД или очередь SSO"}
+      - eval_time: 5m
+        alertname: SSOPoolBusy
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "Занято более 90% пула PostgreSQL"}
+      - eval_time: 5m
+        alertname: SSODeliveryLate
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "Задание SSO просрочено более чем на две минуты"}
+      - eval_time: 5m
+        alertname: SSOOperationFailed
+        exp_alerts:
+          - exp_labels: {severity: warning, result: error, operation: smtp}
+            exp_annotations: {summary: "Сбой операции SSO"}
+      - eval_time: 5m
+        alertname: SSOLDAPFailed
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "Ошибка синхронизации LDAP"}
+      - eval_time: 5m
+        alertname: SSOLoginFailed
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "Серверные ошибки входа"}

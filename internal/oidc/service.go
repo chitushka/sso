@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"github.com/chitushka/sso/internal/telemetry"
 	"log/slog"
 	"math/big"
 	"net/http"
@@ -127,7 +128,9 @@ func (s *Service) StartRotation(ctx context.Context, logger *slog.Logger) {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				if err := s.RotateIfNeeded(ctx); err != nil {
+				err := s.RotateIfNeeded(ctx)
+				telemetry.Rotation.Record(err)
+				if err != nil {
 					logger.Error("oidc key rotation", "error", err)
 				}
 			}

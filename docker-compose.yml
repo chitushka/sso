@@ -39,6 +39,7 @@ services:
     environment:
       SSO_ENV: local
       SSO_HTTP_ADDR: :8080
+      SSO_METRICS_TLS_DIR: ${SSO_METRICS_TLS_DIR:-}
       SSO_DATABASE_URL: postgres://sso:sso@postgres:5432/sso?sslmode=disable
       # Передавайте настоящий ключ через .env или shell; значение по умолчанию предназначено только для разработки.
       SSO_ENCRYPTION_KEY: ${SSO_ENCRYPTION_KEY:-change-me-please-change-me-please-change-me}

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"github.com/chitushka/sso/internal/telemetry"
 	"log/slog"
 	"time"
 
@@ -31,7 +32,12 @@ func startCleanup(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) 
 
 const cleanupLock int64 = 14339212
 
-func cleanup(parent context.Context, pool *pgxpool.Pool, logger *slog.Logger) error {
+func cleanup(parent context.Context, pool *pgxpool.Pool, logger *slog.Logger) (result error) {
+	defer func() {
+		if result != nil {
+			telemetry.Cleanup.Record(result)
+		}
+	}()
 	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
 	defer cancel()
 	// Отдельное соединение гарантирует освобождение блокировки даже при отмене.
@@ -44,8 +50,9 @@ func cleanup(parent context.Context, pool *pgxpool.Pool, logger *slog.Logger) er
 	if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", cleanupLock).Scan(&acquired); err != nil || !acquired {
 		return err
 	}
+
 	if _, err := conn.Exec(ctx, "SELECT public.prepare_audit_months()"); err != nil {
-		logger.Warn("Не удалось подготовить разделы аудита")
+		return err
 	}
 	statements := []struct{ table, filter string }{
 		{"delivery_jobs", "expires_at < now() - interval '7 days'"},
@@ -90,5 +97,6 @@ func cleanup(parent context.Context, pool *pgxpool.Pool, logger *slog.Logger) er
 		}
 		logger.Info("Очистка таблицы", "table", table, "deleted", deleted, "duration_ms", time.Since(started).Milliseconds(), "cluster_wal_bytes", wal, "replay_lag_seconds", replayLag)
 	}
+	telemetry.Cleanup.Record(nil)
 	return nil
 }

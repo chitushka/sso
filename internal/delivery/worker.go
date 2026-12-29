@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/chitushka/sso/internal/auth"
 	"github.com/chitushka/sso/internal/mailer"
+	"github.com/chitushka/sso/internal/telemetry"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"log/slog"
@@ -29,6 +30,7 @@ type job struct {
 // Первая попытка зарезервирована триггером при выпуске ссылки.
 func (w *Worker) Send(ctx context.Context, to, subject, body string) error {
 	err := w.Mail.Send(ctx, to, subject, body)
+	telemetry.SMTP.Record(err)
 	state := "sent"
 	if err != nil {
 		state = "queued"
@@ -100,7 +102,9 @@ func (w *Worker) deliver(ctx context.Context, j job) error {
 		if err != nil {
 			return err
 		}
-		return w.Logout.SendBackchannelLogout(ctx, j.user, client, j.endpoint, j.sid)
+		err = w.Logout.SendBackchannelLogout(ctx, j.user, client, j.endpoint, j.sid)
+		telemetry.Logout.Record(err)
+		return err
 	}
 	raw, hash, err := auth.NewSessionToken()
 	if err != nil {
@@ -128,5 +132,7 @@ func (w *Worker) deliver(ctx context.Context, j job) error {
 	if j.kind == "password_reset" {
 		subject, path = "Сброс пароля", "/reset-password"
 	}
-	return w.Mail.Send(ctx, email, subject, "Откройте ссылку для продолжения "+w.Issuer+path+"?token="+raw)
+	err = w.Mail.Send(ctx, email, subject, "Откройте ссылку для продолжения "+w.Issuer+path+"?token="+raw)
+	telemetry.SMTP.Record(err)
+	return err
 }

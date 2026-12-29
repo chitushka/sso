@@ -1,0 +1,65 @@
+groups:
+  - name: sso-operations
+    rules:
+      - record: sso:route_duration_seconds:p50
+        expr: histogram_quantile(0.50, sum by (route, le) (rate(sso_route_duration_seconds_bucket[5m])))
+      - record: sso:route_duration_seconds:p95
+        expr: histogram_quantile(0.95, sum by (route, le) (rate(sso_route_duration_seconds_bucket[5m])))
+      - record: sso:route_duration_seconds:p99
+        expr: histogram_quantile(0.99, sum by (route, le) (rate(sso_route_duration_seconds_bucket[5m])))
+      - alert: SSOReplicaDown
+        expr: up{job="sso"} == 0 or absent(up{job="sso"})
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Недоступна реплика SSO или канал сбора"
+      - alert: SSOStorageUnavailable
+        expr: sso_storage_scrape_error > 0 or sso_queue_scrape_error > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Недоступна БД или очередь SSO"
+      - alert: SSOPoolBusy
+        expr: sso_pool_acquired / sso_pool_max > 0.9
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Занято более 90% пула PostgreSQL"
+      - alert: SSODeliveryLate
+        expr: sso_queue_overdue_seconds > 120
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Задание SSO просрочено более чем на две минуты"
+      - alert: SSOOperationFailed
+        expr: increase(sso_operations_total{result="error"}[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Сбой операции SSO"
+      - alert: SSOLDAPFailed
+        expr: increase(sso_ldap_sync_errors_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Ошибка синхронизации LDAP"
+      - alert: SSOLoginFailed
+        expr: sum(rate(sso_login_responses_total{status=~"5.."}[5m])) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Серверные ошибки входа"
+      - alert: SSOLatency
+        expr: sso:route_duration_seconds:p99 > 2
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Задержка p99 превышает две секунды"

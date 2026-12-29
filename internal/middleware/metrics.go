@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/chitushka/sso/internal/auth"
 	"github.com/chitushka/sso/internal/ldap"
+	"github.com/chitushka/sso/internal/telemetry"
 	"net/http"
 	"strings"
 	"sync"
@@ -18,6 +19,8 @@ import (
 // Prometheus text format. Kept dependency-free on purpose; swap for the
 // Prometheus client if richer instrumentation is needed.
 type Metrics struct {
+	hist         sync.Map
+	runtime      func(context.Context, *strings.Builder)
 	sizes        func(context.Context) (map[string]int64, error)
 	requests     sync.Map // "METHOD path status" -> *int64
 	inflight     int64
@@ -57,7 +60,16 @@ func (m *Metrics) Handler(next http.Handler) http.Handler {
 		next.ServeHTTP(sw, r)
 		atomic.AddInt64(&m.totalMicros, time.Since(start).Microseconds())
 		atomic.AddInt64(&m.totalCount, 1)
-		key := r.Method + " " + routePattern(r) + " " + fmt.Sprint(sw.status)
+		method := r.Method
+		switch method {
+		case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS":
+		default:
+			method = "OTHER"
+		}
+		route := routePattern(r)
+		h, _ := m.hist.LoadOrStore(route, &histogram{})
+		h.(*histogram).observe(time.Since(start))
+		key := method + " " + route + " " + fmt.Sprint(sw.status)
 		v, _ := m.requests.LoadOrStore(key, new(int64))
 		atomic.AddInt64(v.(*int64), 1)
 	})
@@ -67,6 +79,14 @@ func (m *Metrics) Handler(next http.Handler) http.Handler {
 func (m *Metrics) Expose(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 	var b strings.Builder
+	telemetry.Expose(&b)
+	if m.runtime != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		m.runtime(ctx, &b)
+		cancel()
+	}
+	b.WriteString("# TYPE sso_route_duration_seconds histogram\n")
+	m.hist.Range(func(k, v any) bool { v.(*histogram).write(&b, k.(string)); return true })
 	if m.sizes != nil {
 		ctx, stop := context.WithTimeout(r.Context(), 2*time.Second)
 		sizes, err := m.sizes(ctx)
@@ -88,6 +108,9 @@ func (m *Metrics) Expose(w http.ResponseWriter, r *http.Request) {
 	m.requests.Range(func(k, v any) bool {
 		parts := strings.SplitN(k.(string), " ", 3)
 		if len(parts) == 3 {
+			if parts[0] == "POST" && (parts[1] == "/api/v1/auth/login" || parts[1] == "/api/v1/auth/mfa/verify") {
+				fmt.Fprintf(&b, "sso_login_responses_total{route=%q,status=%q} %d\n", parts[1], parts[2], atomic.LoadInt64(v.(*int64)))
+			}
 			fmt.Fprintf(&b, "sso_http_requests_total{method=%q,route=%q,status=%q} %d\n", parts[0], parts[1], parts[2], atomic.LoadInt64(v.(*int64)))
 		}
 		return true
@@ -121,4 +144,41 @@ func routePattern(r *http.Request) string {
 		}
 	}
 	return "other"
+}
+
+func (m *Metrics) WithRuntime(fn func(context.Context, *strings.Builder)) { m.runtime = fn }
+
+var bounds = [...]float64{.005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10, 30}
+
+type histogram struct {
+	mu      sync.Mutex
+	buckets [len(bounds) + 1]uint64
+	sum     float64
+}
+
+func (h *histogram) observe(d time.Duration) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	seconds := d.Seconds()
+	h.sum += seconds
+	i := 0
+	for i < len(bounds) && seconds > bounds[i] {
+		i++
+	}
+	h.buckets[i]++
+}
+func (h *histogram) write(b *strings.Builder, route string) {
+	h.mu.Lock()
+	bins, sum := h.buckets, h.sum
+	h.mu.Unlock()
+	var n uint64
+	for i, v := range bins {
+		n += v
+		le := "+Inf"
+		if i < len(bounds) {
+			le = fmt.Sprint(bounds[i])
+		}
+		fmt.Fprintf(b, "sso_route_duration_seconds_bucket{route=%q,le=%q} %d\n", route, le, n)
+	}
+	fmt.Fprintf(b, "sso_route_duration_seconds_sum{route=%q} %g\nsso_route_duration_seconds_count{route=%q} %d\n", route, sum, route, n)
 }

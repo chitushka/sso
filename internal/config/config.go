@@ -15,6 +15,7 @@ import (
 )
 
 type Config struct {
+	MetricsDir                      string
 	AuditDBYears, AuditArchiveYears int
 	Env                             string
 	HTTP                            HTTPConfig
@@ -105,6 +106,7 @@ func Load() (Config, error) {
 	}
 
 	cfg := Config{
+		MetricsDir:        strings.TrimSpace(os.Getenv("SSO_METRICS_TLS_DIR")),
 		AuditDBYears:      integer("SSO_AUDIT_DB_YEARS", 3),
 		AuditArchiveYears: integer("SSO_AUDIT_ARCHIVE_YEARS", 5),
 		Env:               runtimeEnv,

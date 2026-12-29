@@ -29,8 +29,9 @@ import (
 )
 
 type App struct {
-	pool   *pgxpool.Pool
-	router http.Handler
+	Metrics http.Handler
+	pool    *pgxpool.Pool
+	router  http.Handler
 }
 
 func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version string) (*App, error) {
@@ -112,6 +113,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 		return clients[op].Allow(ctx, "oauth:"+op+":"+key)
 	})
 	metrics := middleware.NewMetrics().WithRateLimiter(localRateLimiter).WithLoginLimiter(authSvc)
+	metrics.WithRuntime(runtimeMetrics(pool))
 	metrics.WithStorageSizes(auditRepo.StorageSizes)
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
@@ -173,7 +175,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, version st
 	go ldap.RunSync(ctx, logger, ldapRepo, ldapClient)
 	registerSPA(r, logger)
 	oidc.RegisterRoutes(r, oidcSvc, userRepo, oauthRepo)
-	return &App{pool: pool, router: r}, nil
+	return &App{pool: pool, router: r, Metrics: http.HandlerFunc(metrics.Expose)}, nil
 }
 func (a *App) Router() http.Handler { return a.router }
 func (a *App) Close() {
